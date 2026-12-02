@@ -8909,6 +8909,12 @@ sub tcp_lookup_decode($) {
   $str;
 }
 
+# Name under which a message is reported when it exceeds the decoding
+# limits ($MAXLEVELS, $MAXFILES, expansion quota) and therefore can not
+# be virus-scanned reliably. Such a message is treated like an infected
+# one, so it ends up in the virus quarantine instead of being delivered.
+sub UNSCANNABLE_MAILBOMB() { 'Maia.Unscannable.MailBomb' }
+
 # Checks the message stored on a file. File must already
 # be open on file handle $msginfo->mail_text; it need not be positioned
 # properly, check_mail must not close the file handle.
@@ -8977,6 +8983,8 @@ sub check_mail($$$$) {
                        # in cases when we stumble across some permanent problem
                        # making us unable to decide if the message is to be
                        # really delivered.
+  my($unscannable);    # true when the message could not be virus-scanned
+                       # reliably and is reported under a synthetic name
   my($which_section);
   my($dbh, $mail_id);
   eval {
@@ -9172,8 +9180,16 @@ sub check_mail($$$$) {
        } elsif (!grep {!lookup(0,$_,@{ca('bypass_virus_checks_maps')})} @recips) {
          do_log(5, "bypassing of virus checks requested");
        } elsif ($hold ne '') {  # protect virus scanner from mail bombs
+         # Decoding limits were exceeded, so the contents can not be scanned
+         # reliably. Report the message under a synthetic name so that it
+         # is handled like an infected one rather than passed on unscanned.
+         # The result is intentionally not stored in the cache entry.
          do_log(0, "NOTICE: Virus scanning skipped: $hold");
          $will_do_virus_scanning = 0;
+         $unscannable = 1;
+         @virusname = (UNSCANNABLE_MAILBOMB);
+         @detecting_scanners = ('maiad');
+         $av_output = UNSCANNABLE_MAILBOMB . ": $hold\n";
        } else {
          if (!$will_do_virus_scanning)
            { do_log(-1, "NOTICE: will_do_virus_scanning is false???") }
@@ -9216,14 +9232,14 @@ sub check_mail($$$$) {
          prolong_timer($which_section, $remaining_time);   # restart timer
          if ($@ ne '') {
            chomp($@);
-           if ($@ eq "timed out") {
-             @virusname = (); $av_ret = 0;  # assume not a virus!
-             do_log(-1, "virus_scan TIMED OUT, ASSUME NOT A VIRUS !!!");
-           } else {
-             $hold = "virus_scan: $@";  # request HOLD
-             $av_ret = 0;               # pretend it was ok (msg should be held)
-             die "$hold\n";             # die, TEMPFAIL is preferred to HOLD
-           }
+           # A scan which did not complete (including a timeout) says
+           # nothing about the message, so never treat it as clean:
+           # fail temporarily and let the MTA retry later.
+           do_log(-1, "virus_scan TIMED OUT, deferring the message")
+             if $@ eq "timed out";
+           $hold = "virus_scan: $@";  # request HOLD
+           $av_ret = 0;               # pretend it was ok (msg should be held)
+           die "$hold\n";             # die, TEMPFAIL is preferred to HOLD
          }
          snmp_count('OpsVirusCheck');
          defined($av_ret) or die "All virus scanners failed!";
@@ -9391,7 +9407,9 @@ sub check_mail($$$$) {
                                     : "550 5.7.1 Message content rejected") .
                                    ", id=$am_id - $reason");
           $r->recip_done(1);
-          if ($maia_user_id > 0) {
+          # an item which merely could not be scanned is always kept in
+          # quarantine, whatever the recipient's discard setting is
+          if ($maia_user_id > 0 && !$unscannable) {
 	      maia_discard_if_requested($dbh, $mail_id, $maia_user_id, 
                                         $r->recip_addr, $mail_type);
           }
