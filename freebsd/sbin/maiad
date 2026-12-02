@@ -7200,6 +7200,12 @@ sub mime_decode($$$) {
 # $parser->extract_nested_messages(0);
   $parser->extract_nested_messages("NEST");  # parse embedded message/rfc822
   $parser->extract_uuencode(1);
+  # Do not let MIME::Parser work its way through more parts than we would
+  # be willing to keep anyway. Needs a MIME-tools which offers max_parts.
+  my($max_parts) = $Amavis::Conf::MAXFILES;
+  $max_parts = 0  if !defined $max_parts || $max_parts < 0 ||
+                     !$parser->can('max_parts');
+  $parser->max_parts($max_parts)  if $max_parts;
   my($entity);
   snmp_count('OpsDecByMimeParser');
   if (ref($fileh)) {                         # assume open file handle
@@ -7212,6 +7218,10 @@ sub mime_decode($$$) {
     local($1,$2,$3,$4);       # avoid Perl 5.8.0 & 5.8.2 bug, $1 gets tainted !
     $entity = $parser->parse_open("$tempdir/parts/$fileh");
   }
+  # with a limit set, MIME::Parser returns nothing when it is exceeded;
+  # same wording as when the limit is reached while storing the parts
+  die "Maximum number of files ($max_parts) exceeded (MIME parts)\n"
+    if $max_parts && !defined $entity;
 # my($mime_err) = $parser->last_error;  # deprecated
   my($mime_err) = $parser->results->errors;
   $mime_err=~s/\s+\z//; $mime_err=~s/[ \t\r]*\n+/; /g; $mime_err=~s/\s+/ /g;
@@ -14931,12 +14941,14 @@ sub do_tnef($$) {
   }
   my($item_num) = 0; my($parent_placement) = $part->mime_placement;
   for my $a ($tnef->message, $tnef->attachments) {
-    if (my $dh = $a->datahandle) {
+   # data may be carried in either of these two attributes, unpack both
+   for my $attr_name (qw(AttachData Attachment)) {
+    if (my $dh = $a->datahandle($attr_name)) {
       my($newpart_obj) = Amavis::Unpackers::Part->new("$tempdir/parts",$part);
       $item_num++; $newpart_obj->mime_placement("$parent_placement/$item_num");
       $newpart_obj->name_declared([$a->name, $a->longname]);
-      $newpart_obj->size($a->size);
-      consumed_bytes($a->size, 'do_tnef');
+      $newpart_obj->size($a->size($attr_name));
+      consumed_bytes($a->size($attr_name), 'do_tnef');
       my($newpart) = $newpart_obj->full_name;
       my($outpart) = IO::File->new;
       $outpart->open($newpart,'>') or die "Can't create file $newpart: $!";
@@ -14950,6 +14962,7 @@ sub do_tnef($$) {
       }
       $outpart->close or die "Can't close $newpart: $!";
     }
+   }
   }
   $tnef->purge;
   chdir($TEMPBASE) or die "Can't chdir to $TEMPBASE: $!";
@@ -15130,19 +15143,30 @@ sub do_executable($$) {
 
   ll(4) && do_log(4,"Check whether ".$part->base_name.
                     " is a self-extracting archive");
+  # A failure of an unpacker is ignored here, the file may simply not be
+  # an archive of that kind. Running into the storage quota or the limit
+  # on the number of files is different: it is passed on to the caller,
+  # like it is for any other archive.
+  my($limit_exceeded) = sub {
+    $_[0] =~ /^Exceeded storage quota/ ||
+    $_[0] =~ /^Maximum number of files.*exceeded/;
+  };
   # ZIP?
   return 2  if eval { do_unzip($part, $tempdir) };
   chomp($@);
+  die "$@\n"  if &$limit_exceeded($@);
   do_log(-1,"do_executable/do_unzip failed, ignoring: $@")  if $@ ne '';
 
   # RAR?
   return 2  if defined $unrar && eval { do_unrar($part, $tempdir) };
   chomp($@);
+  die "$@\n"  if &$limit_exceeded($@);
   do_log(-1,"do_executable/do_unrar failed, ignoring: $@")  if $@ ne '';
 
   # LHA?
   return 2  if defined $lha && eval { do_lha($part, $tempdir) };
   chomp($@);
+  die "$@\n"  if &$limit_exceeded($@);
   do_log(-1,"do_executable/do_lha failed, ignoring: $@")    if $@ ne '';
 
 # # ARJ?
