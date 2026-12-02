@@ -3112,6 +3112,41 @@ sub maia_encrypt_text($$) {
 }
 
 
+# Returns a string of the given length, made of characters picked at
+# random from the given list (at most 256 entries). The random data comes
+# from the system (/dev/urandom), and every character of the list is
+# equally likely. Dies if the random source can not be used: the caller
+# must not go on with a guessable value. (not exported)
+sub maia_random_string($@) {
+    my($length, @chars) = @_;
+    my($source) = '/dev/urandom';
+    my($n) = scalar(@chars);
+    $n >= 1 && $n <= 256
+        or die "Maia: [random_string] bad character list size $n\n";
+    my($limit) = 256 - (256 % $n);  # bytes at or above this are skipped
+    my($result) = '';
+    local(*RANDOMSOURCE);
+    open(RANDOMSOURCE, '<', $source)
+        or die "Maia: [random_string] Can't open $source: $!\n";
+    binmode(RANDOMSOURCE);
+    while (length($result) < $length) {
+        my($buf);
+        my($want) = 2 * ($length - length($result));
+        my($got) = sysread(RANDOMSOURCE, $buf, $want);
+        defined $got && $got > 0
+            or die "Maia: [random_string] Can't read from $source: " .
+                   (defined $got ? 'end of file' : $!) . "\n";
+        for my $byte (unpack('C*', $buf)) {
+            next if $byte >= $limit;
+            $result .= $chars[$byte % $n];
+            last if length($result) >= $length;
+        }
+    }
+    close(RANDOMSOURCE);
+    return untaint($result);
+}
+
+
 # Returns a randomly-generated 8-character alphanumeric
 # password and its 32-byte MD5 hash. (not exported)
 sub maia_generate_random_password() {
@@ -3119,7 +3154,7 @@ sub maia_generate_random_password() {
     my($md5) = Digest::MD5->new;
 
     @chars = ("A".."Z", "a".."z", 0..9);
-    $password = join("", @chars[ map { rand @chars } (1..8) ]);
+    $password = maia_random_string(8, @chars);
     $md5->add($password);
     $digest = validate($md5->hexdigest, '^([0-9a-f]{32})$');
 
@@ -3868,14 +3903,9 @@ sub maia_token_generate(){
 
   $uuid =~ s/0x(.*)/$1/;  
 
-  my (@passset,$rnd_passwd,$randum_num);  
-  my ($randum_num);  
-  @passset = ('A'..'Z','0'..'9');  
-  $rnd_passwd = "";  
-  for (my $i = 0; $i<32;$i++){  
-    $randum_num = int(rand($#passset+1));  
-    $rnd_passwd .= @passset[$randum_num];  
-  }  
+  my (@passset,$rnd_passwd);
+  @passset = ('A'..'Z','0'..'9');
+  $rnd_passwd = maia_random_string(32, @passset);
 
   return untaint($uuid . $rnd_passwd );  
 }  
@@ -4016,6 +4046,10 @@ sub maia_store_mail($$$$$@) {
     my $document_charset = "";
     my($header, $mail_id, $recipient, $user_id);
     my($received_date) = strftime("%Y-%m-%d %H:%M:%S",localtime);
+
+    # Tokens are needed further down. Make sure the random source works
+    # before anything is stored, so that a failure leaves no partial record.
+    maia_random_string(1, 'A'..'Z');
 
     if (!$oversized) {
        my($fh) = $msginfo->mail_text;
@@ -8010,7 +8044,9 @@ sub child_init_hook {
       section_time('bdb-open');
       do_log(2, Amavis::Timing::report());  # report elapsed times
     }
-    srand(time ^ $$);
+    # give each child process its own random sequence; perl picks the
+    # seed itself (nothing security related relies on rand() any more)
+    srand();
   };
   if ($@ ne '') {
     chomp($@); do_log(-2, "TROUBLE in child_init_hook: $@");
