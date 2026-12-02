@@ -475,7 +475,13 @@ if ($have_pear) {
     } else {
         $info = $pear_reg->packageInfo("Net_IMAP");
         $result = is_array($info["version"])?$info["version"]["release"]:$info["version"];
-        if ($result == "1.0.3" && $php_version >= "5.0.0") {
+        if (PHP_MAJOR_VERSION >= 8 && version_compare($result, "1.1.4", "<")) {
+             // older releases only have PHP 4 style constructors, which PHP 8
+             // no longer runs: the object never connects to the server
+             $result = "Net_IMAP " . $result . " can not connect under PHP 8, so IMAP authentication fails. " .
+                       "Upgrade to 1.1.4 or later (pear upgrade Net_IMAP).";
+             $status = WARN;
+        } elseif ($result == "1.0.3" && $php_version >= "5.0.0") {
              $result = "A bug exists in Net_IMAP 1.0.3 when run under PHP 5.";
              $status = WARN;      
         } elseif ($result == "1.1.1") {
