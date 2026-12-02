@@ -181,7 +181,7 @@ cp ${OS}/extras/maiad.service /etc/systemd/system/
 stage "Installing maiad's helper programs"
 # maiad helpers
 #yum install -y arc
-yum install -y arj cabextract cpio lzop pax-utils
+yum install -y arj cabextract cpio lzop
 
 # a handy tool for a quick check
 cp -a ${OS}/extras/check-maia-ports.sh /usr/local/bin/

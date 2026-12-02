@@ -10196,6 +10196,9 @@ sub find_external_programs($) {
               $found));
     }
   }
+  do_log(-1, 'No $pax: tar archives will be read with Archive::Tar, '.
+             'cpio and rpm archives will not be unpacked ($cpio is not '.
+             'used for unpacking)')  if !defined $Amavis::Conf::pax;
   # map program name hints to full paths
   my($tier) = 'primary';  # primary, secondary, ...   av scanners
   for my $f (@{ca('av_scanners')}, "\000", @{ca('av_scanners_backup')}) {
@@ -14259,10 +14262,16 @@ sub decompose_part($$) {
     grep(/^gz\z/,@ts)   && return do_gunzip($part,$tempdir);  # fallback
     grep(/^lzo\z/,@ts)  && defined $lzop
               && return do_uncompress($part,$tempdir,"$lzop -d");
-    grep(/^rpm\z/,@ts)  && defined $rpm2cpio && (defined $pax || defined $cpio)
+    # Mail is never unpacked with cpio: its --no-absolute-filenames option
+    # can not be relied upon to keep the extracted files inside the target
+    # directory (CVE-2015-1197). With pax(1) at hand, tar, cpio and rpm
+    # archives are unpacked with it. Without it tar archives are read with
+    # Archive::Tar, and cpio and rpm archives are left packed, as they are
+    # handed to the virus scanner anyway.
+    grep(/^rpm\z/,@ts)  && defined $rpm2cpio && defined $pax
               && return do_uncompress($part,$tempdir,$rpm2cpio);
-    grep(/^(cpio|tar)\z/,@ts) && (defined $pax || defined $cpio)
-              && return do_pax_cpio($part,$tempdir, $pax || $cpio);
+    grep(/^(cpio|tar)\z/,@ts) && defined $pax
+              && return do_pax_cpio($part,$tempdir,$pax);
     grep(/^tar\z/,@ts)  && return do_tar($part,$tempdir);  # fallback
     grep(/^deb\z/,@ts)  && defined $ar
               && return do_ar($part,$tempdir);
@@ -14613,6 +14622,15 @@ sub do_gunzip($$) {
 # untar any tar archives with Archive-Tar, extract each file individually
 sub do_tar($$) {
   my($part, $tempdir) = @_;
+  # Archive::Tar keeps the whole archive in memory. Leave big archives
+  # packed instead; the virus scanner gets the archive itself in any case.
+  my($max_size) = 32*1024*1024;
+  my($size) = -s $part->full_name;
+  if (defined $size && $size > $max_size) {
+    do_log(1, sprintf("do_tar: %s is too big to be read in memory ".
+                      "(%d bytes), leaving it packed", $part->base_name, $size));
+    return 0;
+  }
   snmp_count('OpsDecByArTar');
   # Work around bug in Archive-Tar
   my $tar = eval { Archive::Tar->new($part->full_name) };
@@ -15002,9 +15020,12 @@ sub do_pax_cpio($$$) {
   ll(4) && do_log(4,sprintf("Expanding archive %s, using %s",
                             $part->base_name, $archiver_name));
   my($is_pax) = $archiver_name =~ /^cpio/i ? 0 : 1;
-  do_log(-1,"WARN: Using $archiver_name instead of pax can be a security ".
-            "risk; please add:  \$pax='pax';  to maiad.conf and check that ".
-            "the pax(1) utility is available on the system!")  if !$is_pax;
+  if (!$is_pax) {  # e.g. $pax set to a cpio program in maiad.conf
+    do_log(-1,"WARN: not unpacking with $archiver_name, it is a security ".
+              "risk; please make the pax(1) utility available and set:  ".
+              "\$pax='pax';  in maiad.conf");
+    return 0;
+  }
   my(@cmdargs) = $is_pax ? qw(-v) : qw(-i -t -v);
   my($proc_fh,$pid) = run_command($part->full_name, undef, $archiver,@cmdargs);
   my($bytes) = 0; local($1,$2,$3);

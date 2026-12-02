@@ -244,6 +244,11 @@ $path = '/usr/local/sbin:/usr/local/bin:/usr/sbin:/sbin:/usr/bin:/bin';
 #   * Multiple options can be supplied, tried in order,
 #       e.g. ['arj', 'unarj']
 #   * Comment out or delete tools which are not available
+#   * tar, cpio and rpm archives are unpacked with $pax only. $cpio is no
+#       longer used for unpacking: cpio can be made to write outside of
+#       the directory it unpacks into (CVE-2015-1197). Without pax, tar
+#       archives are read with Archive::Tar, and cpio and rpm archives
+#       are passed to the virus scanner packed.
 
 $file        = '/usr/bin/file';   # file(1) utility; use recent versions
 $gzip        = 'gzip';

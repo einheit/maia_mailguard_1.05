@@ -181,7 +181,7 @@ cp ${OS}/extras/maiad.service /etc/systemd/system/
 stage "Installing maiad's helper programs"
 # maiad helpers
 #yum install -y arc
-yum install -y arj cabextract cpio lzop pax-utils
+yum install -y arj cabextract cpio lzop
 # unzoo is not packaged for every release; on a line of its own, so that
 # the others are installed without it
 yum install -y unzoo
