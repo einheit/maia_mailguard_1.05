@@ -123,8 +123,10 @@
         {component => "Convert::TNEF", type => "module", regexp => "", minver => "",
          reason => "required by Maia Mailguard"},
 
-        {component => "Convert::UUlib", type => "module", regexp => "", minver => "1.08",
-         reason => "required by Maia Mailguard"},
+        # 1.6 is the first release without the heap overflows fixed in 1.5 and 1.6;
+        # maiad runs this decoder on parts of incoming mail
+        {component => "Convert::UUlib", type => "module", regexp => "", minver => "1.6",
+         reason => "required by Maia Mailguard; versions before 1.6 have known memory-safety bugs"},
 
         {component => "Crypt::OpenSSL::RSA", type => "module", regexp => "", minver => "",
          reason => "SpamAssassin's optional DKIM plugin requires this"},
