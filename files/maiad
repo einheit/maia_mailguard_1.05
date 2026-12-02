@@ -8408,6 +8408,60 @@ sub tcp_lookup_decode($) {
 # one, so it ends up in the virus quarantine instead of being delivered.
 sub UNSCANNABLE_MAILBOMB() { 'Maia.Unscannable.MailBomb' }
 
+# Name under which a message is reported when its MIME structure can be
+# read in more than one way, e.g. a Content-Type with a repeated boundary
+# parameter. Different mail readers may then show different parts than
+# the ones maiad has checked, so the result of the checks can not be
+# relied upon. Such a message is treated like an infected one.
+sub UNSCANNABLE_AMBIGUOUS() { 'Maia.Unscannable.AmbiguousMIME' }
+
+# Returns the names of parameters which occur more than once in the value
+# of a structured MIME header field (Content-Type, Content-Disposition).
+# A parameter given both in plain and in RFC 2231 form counts as repeated.
+sub mime_repeated_params($) {
+  my($str) = @_;
+  my(%seen, %plain, %extended, %dup);
+  $str =~ s/\r?\n(?=[ \t])//g;  # unfold
+  # skip over quoted strings, pick up each ';name='  (no backtracking)
+  while ($str =~ /\G(?> (?: [^;"\\] | \\. | "(?:[^"\\]|\\.)*+" | "[^"]*+\z )*+ )
+                  ;[ \t]* (?: ([^\s=;"]+) [ \t]* = )?/gcsx) {
+    next  if !defined $1;
+    my($name) = lc($1);
+    $dup{$name} = 1  if $seen{$name}++;
+    if ($name =~ /^([^*]+)\*/) { $extended{$1} = 1 } else { $plain{$name} = 1 }
+  }
+  for my $base (keys %extended) { $dup{$base} = 1  if $plain{$base} }
+  sort keys %dup;
+}
+
+# Checks a parsed MIME entity (and all of its parts) for properties which
+# make its structure ambiguous. Returns a short description of the first
+# one found, or undef if there are none. The checks are done here so that
+# they work with any version of MIME-tools; where MIME-tools offers its
+# own check (5.514 or later), that one is consulted as well.
+sub mime_ambiguity($);  # prototype, the sub calls itself
+sub mime_ambiguity($) {
+  my($entity) = @_;
+  return undef  if !defined $entity;
+  my($head) = $entity->head;
+  if (defined $head) {
+    for my $h (qw(Content-Type Content-Transfer-Encoding Content-Disposition)) {
+      my($cnt) = $head->count($h);
+      return "more than one $h header field"  if $cnt > 1;
+      next  if !$cnt || $h eq 'Content-Transfer-Encoding';
+      my(@dup) = mime_repeated_params($head->get($h,0));
+      return "repeated parameter '$dup[0]' in $h"  if @dup;
+    }
+    return "ambiguous header (MIME-tools)"
+      if $head->can('ambiguous_content') && $head->ambiguous_content;
+  }
+  for my $part ($entity->parts) {
+    my($why) = mime_ambiguity($part);
+    return $why  if defined $why;
+  }
+  undef;
+}
+
 # Checks the message stored on a file. File must already
 # be open on file handle $msginfo->mail_text; it need not be positioned
 # properly, check_mail must not close the file handle.
@@ -8676,6 +8730,17 @@ sub check_mail($$$$) {
          @$cache_entry{'Vt','VO','VN','VD'} =
            ($now, $av_output, \@virusname, \@detecting_scanners);
          $virus_presence_checked = 1;
+         if (!@virusname) {
+           # nothing found, but can the parts we looked at be trusted?
+           my($why) = mime_ambiguity($msginfo->mime_entity);
+           if (defined $why) {
+             do_log(0, "NOTICE: ambiguous MIME structure: $why");
+             $unscannable = 1;
+             @virusname = (UNSCANNABLE_AMBIGUOUS);
+             @detecting_scanners = ('maiad');
+             $av_output = UNSCANNABLE_AMBIGUOUS . ": $why\n";
+           }
+         }
          if (defined $snmp_db && @virusname) {
            $which_section = "read_counters";
            $virus_dejavu = 1  if !grep {$_==0}  # none with counter zero or undef
