@@ -1464,6 +1464,35 @@ sub exit_status_str($;$) {
   $str;
 }
 
+# Subprocesses started by run_command() and run_command_consumer() while
+# the current message is being processed. Should processing run out of
+# time, they are killed, so that a hung unpacker or virus scanner can not
+# keep this process waiting for it any longer.
+use vars qw(%subprocesses);
+
+sub forget_subprocesses() { %subprocesses = () }
+
+sub kill_subprocesses() {
+  for my $pid (keys %subprocesses) {
+    # only if it still is a running child of ours; its exit status is
+    # collected later, when the pipe to it gets closed
+    kill('KILL',$pid)  if waitpid($pid, POSIX::WNOHANG()) == 0;
+  }
+  %subprocesses = ();
+}
+
+# Seconds until the timer goes off again after it has gone off once. The
+# first expiry aborts whatever was being done; should that get caught and
+# ignored somewhere, the timer keeps coming back until it is acted upon.
+sub TIMER_REARM_SECONDS() { 5 }
+
+# What the ALRM signal handler does when the time for a message is up.
+sub child_timer_expired() {
+  kill_subprocesses();
+  alarm(TIMER_REARM_SECONDS);
+  die "timed out\n";  # do not modify the text, it is matched elsewhere!
+}
+
 sub prolong_timer($;$) {
   my($which_section, $child_remaining_time) = @_;
   if (!defined($child_remaining_time)) {
@@ -1763,6 +1792,7 @@ sub run_command($$@) {
     }
   }
   # parent
+  $subprocesses{$pid} = 1;
   do_log(5,"run_command: [$pid] $msg");
   binmode($proc_fh) or die "Can't set pipe to binmode: $!";  # dflt Perl 5.8.1
   ($proc_fh, $pid);  # return pipe file handle to the subprocess and its PID
@@ -1817,6 +1847,7 @@ sub run_command_consumer($$@) {
     }
   }
   # parent
+  $subprocesses{$pid} = 1;
   do_log(5,"run_command_consumer: [$pid] $msg");
   binmode($proc_fh) or die "Can't set pipe to binmode: $!";  # dflt Perl 5.8.1
   ($proc_fh, $pid);  # return pipe file handle to the subprocess and its PID
@@ -8103,7 +8134,7 @@ sub process_request {
   binmode(STDOUT) or die "Can't set STDOUT to binmode: $!";
   binmode($sock)  or die "Can't set socket to binmode: $!";
   $| = 1;
-  local $SIG{ALRM} = sub { die "timed out\n" };  # do not modify the sig text!
+  local $SIG{ALRM} = \&Amavis::Util::child_timer_expired;  # dies "timed out\n"
   eval {
 #   if ($] < 5.006) { # Perl older than 5.6.0 did not set FD_CLOEXEC on sockets
 #     for my $mysock (@{$prop->{sock}}) { cloexec_on($mysock, $mysock) }
@@ -8425,6 +8456,7 @@ sub check_mail($$$$) {
   $msginfo->parts_root($parts_root);
   my($smtp_resp, $exit_code, $preserve_evidence); my($virus_dejavu) = 0;
   my($banned_filename_checked,$virus_presence_checked,$spam_presence_checked);
+  Amavis::Util::forget_subprocesses();
 
   # matching banned rules suggest DSN to be suppressed?
   my($banned_dsn_suppress) = 0;
@@ -8681,9 +8713,10 @@ sub check_mail($$$$) {
            $newpart_obj->type_declared('message/rfc822');
          }
          $which_section = "virus_scan";
-         # some virus scanners behave badly if interrupted,
-         # so for now just turn off the timer
-         my($remaining_time) = alarm(0);  # check time left, stop timer
+         # The timer stays on during the scan, so that a scanner which
+         # hangs can not hold up this process for good. A command line
+         # scanner still running when the time is up gets killed.
+         prolong_timer('before virus_scan');  # at least a minute for the scan
          my($av_ret);
          eval {
            my($vn, $ds);
@@ -8691,7 +8724,9 @@ sub check_mail($$$$) {
              Amavis::AV::virus_scan($tempdir, $child_task_count==1, $parts_root);
            @virusname = @$vn; @detecting_scanners = @$ds;  # copy
          };
-         prolong_timer($which_section, $remaining_time);   # restart timer
+         my($scan_err) = $@;
+         prolong_timer($which_section)  if $scan_err eq '';
+         $@ = $scan_err;
          if ($@ ne '') {
            chomp($@);
            # A scan which did not complete (including a timeout) says
@@ -9428,7 +9463,11 @@ sub check_mail($$$$) {
   my($failed) = $@ ne '' ? 1 : 0;
   if ($failed) {
     chomp($@);
-    $preserve_evidence = 1;
+    my($timed_out) = $@ =~ /\btimed out\z/ ? 1 : 0;
+    # a timeout has been acted upon here, the timer need not come back;
+    # the message stays with the MTA, so there is no evidence to preserve
+    alarm(0)  if $timed_out;
+    $preserve_evidence = 1  if !$timed_out;
     my($msg) = "$which_section FAILED: $@";
     do_log(-2, "TROUBLE in check_mail: $msg");
     $smtp_resp = "451 4.5.0 Error in processing, id=$am_id, $msg";
@@ -13216,6 +13255,10 @@ sub ask_daemon_internal {
       $output ne '' or die "Empty result from $socketname\n";
     };
     last  if $@ eq '';
+    if ($@ eq "timed out\n") {  # out of time: no retries, start afresh next time
+      $st_sock{$socketname} = undef; $st_socket_created{$socketname} = 0;
+      die "timed out\n";
+    }
     # error handling (most interesting error codes are EPIPE and ENOTCONN)
     chomp($@); my($err) = "$!"; my($errn) = 0+$!;
     ++$retries <= $max_retries
@@ -13435,6 +13478,7 @@ sub virus_scan($$$) {
       };
       if ($@ ne '') {
         my($err) = $@; chomp($err);
+        die "timed out\n"  if $err eq "timed out";  # out of time, give up
         $err = "$av->[0] av-scanner FAILED: $err";
         do_log(-2,$err); push(@errors,$err);
         $this_status = undef;
@@ -14269,7 +14313,10 @@ sub decompose_part($$) {
     chomp($@);
     if ($@ =~ /^Exceeded storage quota/ ||
         $@ =~ /^Maximum number of files.*exceeded/) { $hold = $@ }
-    else {
+    elsif ($@ eq "timed out") {  # out of time, give up on the message
+      chdir($TEMPBASE);          # just in case
+      die "timed out\n";
+    } else {
       do_log(-1,sprintf("Decoding of %s (%s) failed, leaving it unpacked: %s",
                         $part->base_name, $part->type_long, $@));
     }
