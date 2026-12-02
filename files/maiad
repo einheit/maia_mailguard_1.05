@@ -8535,76 +8535,9 @@ sub check_mail($$$$) {
 
     # FIRST: what kind of e-mail did we get? call content scanners
 
-    # already in cache?
-    $which_section = "cached";
-    snmp_count('CacheAttempts');
-    my($cache_entry); my($now) = time;
-    my($cache_entry_ttl) =
-      max($virus_check_negative_ttl, $virus_check_positive_ttl,
-          $spam_check_negative_ttl,  $spam_check_positive_ttl);
-    my($now_utc_iso8601)     = iso8601_utc_timestamp($now,1);
-    my($expires_utc_iso8601) = iso8601_utc_timestamp($now+$cache_entry_ttl,1);
-    $cache_entry = $body_digest_cache->get($body_digest)
-      if $body_digest_cache && defined $body_digest;
-    if (!defined $cache_entry) {
-      snmp_count('CacheMisses');
-      $cache_entry->{'ctime'} = $now_utc_iso8601;  # create a new cache record
-    } else {
-      snmp_count('CacheHits');
-      $banned_filename_checked = defined $cache_entry->{'FB'} ? 1 : 0;
-      $virus_presence_checked  = defined $cache_entry->{'VN'} ? 1 : 0;
-
-      # spam level and spam report may be influenced by mail header, not only
-      # by mail body, so caching based on body is only a close approximation;
-      # ignore spam cache if body is too small
-      $spam_presence_checked = defined $cache_entry->{'SL'} ? 1 : 0;
-      if ($msginfo->orig_body_size < 200) { $spam_presence_checked = 0 }
-
-      if ($virus_presence_checked && defined $cache_entry->{'Vt'}) {
-        # check for expiration of cached virus test results
-        my($ttl) = !@{$cache_entry->{'VN'}} ? $virus_check_negative_ttl
-                                            : $virus_check_positive_ttl;
-        if ($now > $cache_entry->{'Vt'} + $ttl) {
-          do_log(2,"Cached virus check expired, TTL = $ttl s");
-          $virus_presence_checked  = 0;
-        }
-      }
-      if ($spam_presence_checked && defined $cache_entry->{'St'}) {
-        # check for expiration of cached spam test results
-        # (note: hard-wired spam level 6)
-        my($ttl) = $cache_entry->{'SL'} < 6  ? $spam_check_negative_ttl
-                                             : $spam_check_positive_ttl;
-        if ($now > $cache_entry->{'St'} + $ttl) {
-          do_log(2,"Cached spam check expired, TTL = $ttl s");
-          $spam_presence_checked  = 0;
-        }
-      }
-      if ($virus_presence_checked) {
-        $av_output = $cache_entry->{'VO'};
-        @virusname = @{$cache_entry->{'VN'}};
-        @detecting_scanners = @{$cache_entry->{'VD'}};
-        $virus_dejavu = 1;
-      }
-      if ($banned_filename_checked) {
-        @banned_filename = @{$cache_entry->{'FB'}};
-        $banned_dsn_suppress = $cache_entry->{'FS'};
-      }
-      ($spam_level, $spam_status, $spam_report) = @$cache_entry{'SL','SS','SR'}
-        if $spam_presence_checked;
-      do_log(1,sprintf("cached %s from <%s> (%s,%s,%s)",
-                       $body_digest, $msginfo->sender,
-                       $banned_filename_checked, $virus_presence_checked,
-                       $spam_presence_checked));
-      snmp_count('CacheHitsVirusCheck')   if $virus_presence_checked;
-      snmp_count('CacheHitsVirusMsgs')    if @virusname;
-      snmp_count('CacheHitsSpamCheck')    if $spam_presence_checked;
-      snmp_count('CacheHitsSpamMsgs')     if $spam_level >= 6;  # a hack
-#     snmp_count('CacheHitsBannedCheck')  if $banned_filename_checked;
-#     snmp_count('CacheHitsBannedMsgs')   if @banned_filename;
-      do_log(5,sprintf("cache entry age: %s c=%s a=%s",
-                  (@virusname ? 'V' : $spam_level > 5 ? 'S' : '.'),
-                  $cache_entry->{'ctime'}, $cache_entry->{'atime'} ));
-    }  # if defined $cache_entry
+    # Results of earlier checks are not reused;
+    # every message is checked on its own.
+    my($cache_entry) = {}; my($now) = time;
 
     # need to do banned files check?
     my($will_do_banned_checking) = $enable_banned_files_checking && !$oversized;
@@ -8811,13 +8744,7 @@ sub check_mail($$$$) {
        }
     }
 
-    # store to cache
-    $cache_entry->{'atime'} = $now_utc_iso8601;   # update accessed timestamp
-    $body_digest_cache->set($body_digest,$cache_entry,
-                            $now_utc_iso8601,$expires_utc_iso8601)
-      if $body_digest_cache && defined $body_digest;
     $cache_entry = undef;  # discard the object, it is no longer needed
-    section_time('update_cache');
 
     snmp_count("virus.byname.$_")  for @virusname;
 
