@@ -3285,6 +3285,41 @@ sub maia_filter_pattern($) {
 }
 
 
+# Tells whether a string matches a pattern which may contain DOS-style
+# wildcards: '*' stands for any run of characters (also none), '?' for
+# exactly one character, anything else for itself. The whole string has
+# to match and letter case is ignored, as with the regexp built by
+# maia_filter_pattern(), which this replaces for the white/blacklist
+# lookup. The time needed is bounded by the product of the two lengths,
+# whatever the pattern looks like. (not exported)
+sub maia_wildcard_match($$) {
+    my ($pattern, $str) = @_;
+    $str = '' if !defined $str;
+    my @p = split(//, lc($pattern));
+    for my $candidate ($str, ($str =~ /\n\z/ ? substr($str, 0, -1) : ())) {
+        my @s = split(//, lc($candidate));
+        my ($pi, $si, $star, $mark) = (0, 0, -1, 0);
+        while ($si < @s) {
+            if ($pi < @p && $p[$pi] eq '*') {
+                $star = $pi++;  # remember the wildcard, try it as empty
+                $mark = $si;
+            } elsif ($pi < @p && ($p[$pi] eq '?' || $p[$pi] eq $s[$si])) {
+                $pi++; $si++;
+            } elsif ($star >= 0) {
+                $pi = $star + 1;  # let the last wildcard take one more
+                $si = ++$mark;
+            } else {
+                last;
+            }
+        }
+        next if $si < @s;
+        $pi++ while $pi < @p && $p[$pi] eq '*';
+        return 1 if $pi == @p;
+    }
+    return 0;
+}
+
+
 # Looks up a sender's address against a specific recipient's
 # whitelist and blacklist patterns.  Patterns are pseudo-regexps 
 # that may contain DOS-style wildcards (*,?).
@@ -3325,9 +3360,8 @@ sub maia_wblist_lookup($$$$) {
         if ($at_domain) {
 	       $pattern = '*' . $at_domain; # for backward compatibility
         }
-        my $regexp = maia_filter_pattern($pattern);
-        do_log(5, sprintf("Maia: [wblist_lookup] Testing regexp '\/\^%s\$\/'", $regexp), 1);
-        if (validate($sender, "^$regexp\$", 'si') || validate($from, "^$regexp\$", 'si')) {
+        do_log(5, sprintf("Maia: [wblist_lookup] Testing pattern '%s'", $pattern), 1);
+        if (maia_wildcard_match($pattern, $sender) || maia_wildcard_match($pattern, $from)) {
             $wb = $result;
             $mkey = $pattern;
         }
