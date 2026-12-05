@@ -15171,7 +15171,12 @@ sub do_unzip($$) {
     }
   }
   snmp_count('OpsDecByArZip');
-  my($retval) = 1;
+  # The archive is kept along with the members extracted from it. A ZIP file
+  # is read from the directory at its end, and what that directory leaves out
+  # was not extracted: with two archives joined into one file Archive::Zip
+  # sees the members of the last one only, while other programs open the
+  # first. A virus scanner handed the file itself gets to see all of it.
+  my($retval) = 2;
   if ($any_unsupp_compmeth) {
     $retval = 2;
     do_log(-1, sprintf("do_unzip: %s, unsupported compr. method: %s",
