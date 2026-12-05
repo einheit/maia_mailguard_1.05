@@ -13767,6 +13767,17 @@ sub ask_av {
       # the current scanner does not want to vouch for it; useful for a
       # scanner like jpeg checker which tests for one vulnerability only
       do_log(3,"ask_av ($av_name): $f CLEAN, but inconclusive");
+    } elsif (ref($sts_clean) ne 'ARRAY' && $t_output=~/\bERROR$/m) {
+      # A reply which holds an error report is not a clean result, even if
+      # another line of it matches the 'clean' expression: clamd ends its
+      # reply to a directory scan with "OK" also when it could not read or
+      # scan some of the files in it, each of those reported on a line of
+      # its own ending in "ERROR". The scanner did not do its job; let the
+      # next one have a go, as with any other unexpected reply.
+      do_log(-2,"ask_av ($av_name) FAILED - scanner reported an error: ".
+                "$t_output");
+      $scan_status = undef  if !$scan_status;  # not clean; a virus found stays
+      last;  # error, bail out
     } elsif (ref($sts_clean) eq 'ARRAY'
                   ? (grep {$_==$t_status} @$sts_clean)
                   : ""=~/x{0}/ && $t_output=~/$sts_clean/m) {  # is clean
@@ -13774,6 +13785,9 @@ sub ask_av {
       do_log(3,"ask_av ($av_name): $f CLEAN");
     } else {
       do_log(-2,"ask_av ($av_name) FAILED - unexpected result: $t_output");
+      # when files are checked one at a time, the ones found clean before
+      # this one must not make the result 'clean'
+      $scan_status = undef  if !$scan_status;
       last;  # error, bail out
     }
   }
