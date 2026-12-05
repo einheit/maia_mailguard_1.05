@@ -277,6 +277,9 @@ $MAXFILES = 1500;
 #       once its attachments have been unpacked and expanded.
 #   * No further attachments will be unpacked once this quota is reached
 #   * Set to undef to remove either of these limits
+#   * A message exceeding $MAXLEVELS, $MAXFILES or this quota can not be
+#       scanned reliably. When virus scanning is enabled it is reported
+#       as Maia.Unscannable.MailBomb and placed in the virus quarantine.
 
 $MIN_EXPANSION_QUOTA =      100*1024;
 $MAX_EXPANSION_QUOTA = 300*1024*1024;
