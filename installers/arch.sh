@@ -95,6 +95,13 @@ cpanm Encode::Detect
 
 
 #
+# clamav - installed before the maia directories are set up, so that the
+# clamav group exists when the temp directory is handed to it below
+#
+pacman -S --noconfirm clamav
+freshclam
+
+#
 # add maia user and chown all its files/dirs
 #
 useradd -d /var/lib/maia maia
@@ -130,8 +137,6 @@ cp -a ${OS}/extras/check-maia-ports.sh /usr/local/bin/
 
 # configtest.pl should work now unless installing a local DB server
 
-pacman -S --noconfirm clamav
-freshclam
 
 #
 # web interface

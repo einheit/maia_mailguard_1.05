@@ -108,6 +108,27 @@ cpanm Crypt::Blowfish
 
 
 #
+# clamav - installed before the maia directories are set up, so that the
+# clamav group exists when the temp directory is handed to it below
+#
+apt install -y clamav 
+apt install -y clamav-daemon
+apt install -y clamav-freshclam
+
+# Where AppArmor confines clamd (the default on Debian and Ubuntu), its profile
+# lets it read amavisd-new's temp directory but not maia's: allow that one too.
+if [ -f /etc/apparmor.d/usr.sbin.clamd ] && [ -d /etc/apparmor.d/local ]; then
+  if ! grep -q -F '/var/lib/maia/tmp/' /etc/apparmor.d/local/usr.sbin.clamd 2>/dev/null; then
+    printf '%s\n' '# maia mailguard: let clamd read the mail maiad asks it to scan' \
+                  '/var/lib/maia/tmp/ r,' \
+                  '/var/lib/maia/tmp/** r,' >> /etc/apparmor.d/local/usr.sbin.clamd
+  fi
+  if command -v apparmor_parser >/dev/null 2>&1; then
+    apparmor_parser -r /etc/apparmor.d/usr.sbin.clamd || echo "could not reload the clamd AppArmor profile"
+  fi
+fi
+
+#
 # add maia user and chown all its files/dirs
 #
 useradd -d /var/lib/maia maia
@@ -145,9 +166,6 @@ cp -a ${OS}/extras/check-maia-ports.sh /usr/local/bin/
 
 # configtest.pl should work now unless installing a local DB server
 
-apt install -y clamav 
-apt install -y clamav-daemon
-apt install -y clamav-freshclam
 
 #
 # web interface
