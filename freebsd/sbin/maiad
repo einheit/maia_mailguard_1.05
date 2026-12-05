@@ -14666,138 +14666,279 @@ sub do_tar($$) {
 }
 
 # use external program to expand RAR archives
-sub do_unrar($$) {
-  my($part, $tempdir) = @_;
-  ll(4) && do_log(4, "Attempting to expand RAR archive " . $part->base_name);
+#
+# The archive is listed first, with 'unrar v'. Three listing formats are
+# understood: that of unrar 5 and later, that of older unrar versions, and
+# that of unrar-free. Members are then stored one by one from the output of
+# 'unrar p', so that nothing is written to disk under a name chosen by the
+# archive. unrar-free can not be used that way, and extracts to a directory
+# which is then tidied up.
+#
+# The archive is only replaced by its members (return value 1) when every
+# member which was listed has been stored in full. In all other cases it is
+# kept along with whatever was extracted (return value 2), so that a virus
+# scanner still gets to see it: no members could be listed, a member is
+# encrypted, has a name which can not be passed to unrar, or came out
+# shorter or longer than listed.
+#
+sub do_unrar_members($$$) {
+  my($part, $tempdir, $fn) = @_;
+  ll(4) && do_log(4, "Expanding RAR archive " . $part->base_name);
   my($decompressor_name) = basename((split(' ',$unrar))[0]);
   snmp_count("OpsDecBy\u${decompressor_name}Attempt");
-  my(@common_rar_switches) = qw(-c- -p- -av- -idp);
-  my($err, $retval, $rv1);
-  local($1,$2);
   # unrar exit codes: SUCCESS=0, WARNING=1, FATAL_ERROR=2, CRC_ERROR=3,
   #   LOCK_ERROR=4, WRITE_ERROR=5, OPEN_ERROR=6, USER_ERROR=7, MEMORY_ERROR=8,
-  #   CREATE_ERROR=9, USER_BREAK=255
-  # Check whether we can really unrar it
-  $rv1 =
-    system($unrar, 't', '-inul', @common_rar_switches, '--', $part->full_name);
-  $err = $!; $retval = retcode($rv1);
-  if ($retval == 7) {  # USER_ERROR
-    do_log(-1,"do_unrar: $unrar does not recognize all switches, "
-              . "it is probably too old. Retrying without '-av- -idp'. "
-              . "Upgrade: http://www.rarlab.com/");
-    @common_rar_switches = qw(-c- -p-);  # retry without new switches
-    $rv1 = system($unrar, 't', '-inul', @common_rar_switches, '--',
-                  $part->full_name);
-    $err = $!; $retval = retcode($rv1);
-  }
-  if (!grep { $_ == $retval } (0,1,3)) {
-    # not one of: SUCCESS, WARNING, CRC_ERROR
-    # NOTE: password protected files in the archive cause CRC_ERROR
-    do_log(4,sprintf("unrar 't' %s, command: %s",
-                     exit_status_str($rv1,$err), $unrar));
-    return 0;
-  }
+  #   CREATE_ERROR=9, NO_FILES_ERROR=10, BAD_PASSWORD=11, USER_BREAK=255
+  my($maxfiles) = $Amavis::Conf::MAXFILES;
+  my($parent_placement) = $part->mime_placement;
+  my($item_num) = 0;
+  my(@common_rar_switches) = qw(-c- -p- -idcdp);
 
-  # We have to jump hoops because there is no simple way to
-  # just list all the files
-  ll(4) && do_log(4, "Expanding RAR archive " . $part->base_name);
+  my($format);          # 5: unrar 5 or later, 4: older unrar, 'free': unrar-free
+  my(@list);            # members to extract: [name, size]
+  my($bytes, $encryptedcount, $encryptedmeta, $unparsed);
+  my($last_line, $retval, $err);
 
-  my(@list); my($hypcount) = 0; my($encryptedcount) = 0;
-  my($lcnt) = 0; my($member_name); my($bytes) = 0; my($last_line);
-  my($item_num) = 0; my($parent_placement) = $part->mime_placement;
-  my($proc_fh,$pid) =
-    run_command(undef, "&1", $unrar, 'v', @common_rar_switches, '--',
-                $part->full_name);
-  while (defined($_ = $proc_fh->getline)) {
-    $last_line = $_  if !/^\s*$/;  # keep last nonempty line
-    chomp;
-    if (/^unexpected end of archive/) {
-      last;
-    } elsif (/^------/) {
-      $hypcount++;
-      last  if $hypcount >= 2;
-    } elsif ($hypcount < 1 && /^Encrypted file:/) {
-      do_log(4,"do_unrar: ".$_);
-      $part->attributes_add('U','C');
-    } elsif ($hypcount == 1) {
-      $lcnt++;
-      if ($lcnt % 2 == 0) {  # information line (every other line)
-        if (!/^\s+(\d+)\s+(\d+)\s+(\d+%|-->|<--)/) {
-          do_log(-1,"do_unrar: can't parse info line for \"$member_name\" $_");
-        } elsif (defined $member_name) {
-          do_log(5,"do_unrar: member: \"$member_name\", size: $1");
-          if ($1 > 0) { $bytes += $1; push(@list, $member_name) }
+  # a part which carries a name and attributes only, for a member which
+  # can not be extracted
+  my($phantom_part) = sub {
+    my($name, @attr) = @_;
+    my($newpart_obj) = Amavis::Unpackers::Part->new("$tempdir/parts",$part);
+    $item_num++;
+    $newpart_obj->mime_placement("$parent_placement/$item_num");
+    $newpart_obj->name_declared($name);
+    $newpart_obj->attributes_add(@attr);
+  };
+
+  for my $attempt (1,2) {
+    $format = 5; @list = (); $last_line = undef;
+    $bytes = 0; $encryptedcount = 0; $encryptedmeta = 0; $unparsed = 0;
+    my($hypcount, $lcnt, $entries_cnt) = (0,0,0); my($member_name);
+    my($proc_fh,$pid) =
+      run_command(undef, "&1", $unrar, 'v', @common_rar_switches, '--', $fn);
+    my($ln);
+    while (defined($ln = $proc_fh->getline)) {
+      $last_line = $ln  if $ln !~ /^\s*$/;  # keep last nonempty line
+      chomp($ln);
+      local($1,$2,$3,$4,$5,$6);
+      if ($ln =~ /^unexpected end of archive/) {
+        last;
+      } elsif ($ln =~ /^------/) {
+        $hypcount++;
+        last  if $hypcount >= 2;
+      } elsif ($hypcount < 1) {  # the lines before the list of members
+        if ($ln =~ /^Details: RAR [45], (?:SFX, )?encrypted headers/) {
+          do_log(4,"do_unrar: ".$ln);
+          $encryptedmeta = 1;
+        } elsif ($ln =~ /^Encrypted file:/) {
+          do_log(4,"do_unrar: ".$ln);
+          $part->attributes_add('U','C');
+        } elsif ($ln =~ /^\s+Size\s+Packed\s+Ratio\s+Date\s+Time\s+Attr\s+CRC/) {
+          $format = 4;
+        } elsif ($ln =~ /^\s+Size\s+Date\s+Time\s+Attr\s*$/) {
+          $format = 'free';
         }
-        $member_name = undef;
-      } elsif (/^(.)(.*)\z/s) {
-        $member_name = $2; # all but the first character (space or an asterisk)
-        if ($1 eq '*') {   # member is encrypted
-          $encryptedcount++; $item_num++;
-          # make a phantom entry - carrying only name and attributes
-          my($newpart_obj)=Amavis::Unpackers::Part->new("$tempdir/parts",$part);
-          $newpart_obj->mime_placement("$parent_placement/$item_num");
-          $newpart_obj->name_declared($member_name);
-          $newpart_obj->attributes_add('U','C');
-          $member_name = undef;  # makes no sense extracting encrypted files
+      } elsif ($format eq '5') {  # one line for each member
+        if ($ln !~ /^ ([* ]) \s* (\S+) \s+ (\d+) \s+ (\d+) \s+
+                    ( \d+ % | --> | <-- | <-> ) \s+ \S+ \s+ \S+ \s+ (.*)/xs) {
+          do_log(-1,"do_unrar: can't parse info line: $ln");
+          $unparsed++;
+        } else {
+          my($enc,$attr,$size,$rest) = ($1,$2,$3,$6);
+          $maxfiles && ++$entries_cnt > $maxfiles
+            and die "Maximum number of files ($maxfiles) exceeded";
+          if ($attr =~ /^d/ || $attr =~ /^[.A-Z]*D[.A-Z]*\z/) {
+            # a directory
+          } elsif ($attr =~ /^l/) {
+            # a symbolic link has no contents of its own
+          } elsif ($rest !~ /^\S+\s+(.+)\z/s) {  # checksum, then the name
+            do_log(-1,"do_unrar: can't parse info line: $ln");
+            $unparsed++;
+          } elsif ($enc eq '*') {  # member is encrypted
+            $encryptedcount++;
+            &$phantom_part($1, 'U','C');
+          } else {
+            do_log(5,"do_unrar: member: \"$1\", size: $size");
+            if ($size > 0) { $bytes += $size; push(@list, [$1,$size]) }
+          }
+        }
+      } else {  # older unrar and unrar-free: a name line, then an info line
+        $lcnt++;
+        if ($lcnt % 2 == 0) {  # information line (every other line)
+          my($size,$attr);
+          if ($format eq 'free'
+              ? $ln =~ /^\s+(\d+)\s+\S+\s+\S+\s+(\S+)\s*\z/s
+              : $ln =~ /^\s+(\d+)\s+\d+\s+(?:\d+%|-->|<--|<->)
+                         \s+\S+\s+\S+\s+(\S+)/xs) {
+            ($size,$attr) = ($1,$2);
+          }
+          if (!defined $size) {
+            do_log(-1,"do_unrar: can't parse info line for " .
+                      "\"$member_name\": $ln");
+            $unparsed++;
+          } elsif (defined $member_name) {
+            $maxfiles && ++$entries_cnt > $maxfiles
+              and die "Maximum number of files ($maxfiles) exceeded";
+            do_log(5,"do_unrar: member: \"$member_name\", size: $size");
+            if ($attr =~ /^[dl]/ || $attr =~ /^[.A-Z]*D[.A-Z]*\z/) {
+              # a directory or a symbolic link
+            } elsif ($size > 0) {
+              $bytes += $size; push(@list, [$member_name,$size]);
+            }
+          }
+          $member_name = undef;
+        } elsif ($ln =~ /^(.)(.*)\z/s) {
+          $member_name = $2;  # all but the first character (space or '*')
+          if ($1 eq '*') {    # member is encrypted
+            $encryptedcount++;
+            &$phantom_part($member_name, 'U','C');
+            $member_name = undef;  # makes no sense extracting encrypted files
+          }
         }
       }
     }
+    # consume all remaining output to avoid broken pipe
+    do {
+      if (defined $ln) {
+        $last_line = $ln  if $ln !~ /^\s*$/;
+        $encryptedmeta = 1  if $ln =~ /\bEncryption is not supported\b/;
+      }
+    } while (defined($ln = $proc_fh->getline));
+    $err = undef; $proc_fh->close or $err = $!; $retval = retcode($?);
+    last  if $retval != 7 || $attempt > 1;
+    # USER_ERROR: a switch is not known to this program
+    do_log(-1,"do_unrar: $unrar does not recognize all switches, it is ".
+              "probably too old. Retrying without '-idcdp'. ".
+              "Upgrade: http://www.rarlab.com/");
+    @common_rar_switches = qw(-c- -p-);
   }
-  # consume all remaining output to avoid broken pipe
-  while (defined($_ = $proc_fh->getline)) { $last_line = $_  if !/^\s*$/ }
-  $err = undef; $proc_fh->close or $err = $!; $retval = retcode($?);
-  if ($retval == 3) {  # CRC_ERROR
+  local($1,$2);
+  $last_line = ''  if !defined $last_line;
+  if ($encryptedmeta || $retval == 11) {
+    # nothing can be learned about its members
+    do_log(1, sprintf("do_unrar: %s, the list of members is encrypted, ".
+                      "archive retained", $part->base_name));
+    $part->attributes_add('U','C');
+    return 2;
+  } elsif ($retval == 3) {  # CRC_ERROR
     do_log(4,"do_unrar: CRC_ERROR - undecipherable");
     $part->attributes_add('U');
-  }
-  my($fn) = $part->full_name;
-  if (!$bytes && $retval==0 && $last_line =~ /^\Q$fn\E is not RAR archive$/) {
-    do_log(4,"do_unrar: ".$last_line);
-    return 0;
-  } elsif ($last_line !~ /^\s*(\d+)\s+(\d+)/s) {
-    do_log(4,"do_unrar: unable to obtain orig total size: $last_line");
-  } else {
-    do_log(4,"do_unrar: summary size: $2, sum of sizes: $bytes")
-      if abs($bytes - $2) > 100;
-    $bytes = $2  if $2 > $bytes;
-  }
-  consumed_bytes($bytes, 'do_unrar-pre', 1);  # pre-check on estimated size
-  snmp_count("OpsDecBy\u${decompressor_name}");
-  if ($retval==0) {}  # SUCCESS
-  elsif ($retval==1 && @list && $bytes > 0) {}  # WARNING, probably still ok
-  else {              # WARNING and suspicious, or really bad
+  } elsif ($retval == 0) {  # SUCCESS
+  } elsif ($retval == 1 && @list && $bytes > 0) {  # WARNING, probably still ok
+  } else {                  # WARNING and suspicious, or really bad
     die ("unrar: can't get a list of archive members: " .
          exit_status_str($?,$err) ."; ".$last_line);
   }
-  if (!@list) {
-    do_log(4,"do_unrar: no archive members, or not an archive at all");
-#***return 0  if $exec;
+  if (!@list && !$encryptedcount && !$unparsed &&
+      $last_line =~ /^\Q$fn\E is not RAR archive$/) {
+    do_log(4,"do_unrar: ".$last_line);
+    return 0;
+  }
+  # the summary line: unpacked size is the first number with unrar 5 and
+  # later, and follows the number of files with the other two
+  if ($last_line !~ /^\s*(\d+)\s+(\d+)/s) {
+    do_log(4,"do_unrar: unable to obtain orig total size: $last_line");
   } else {
-  # my $rv = store_mgr($tempdir, $part, \@list, $unrar,
-  #                    qw(p -inul -kb), @common_rar_switches, '--',
-  #                    $part->full_name);
+    my($total) = $format eq '5' ? $1 : $2;
+    do_log(4,"do_unrar: summary size: $total, sum of sizes: $bytes")
+      if abs($bytes - $total) > 100;
+    $bytes = $total  if $total > $bytes;
+  }
+  consumed_bytes($bytes, 'do_unrar-pre', 1);  # pre-check on estimated size
+  snmp_count("OpsDecBy\u${decompressor_name}");
+
+  my($incomplete) = 0;  # members which are not there in full
+  if (!@list) {
+    do_log(4,"do_unrar: no archive members could be listed");
+  } elsif ($format eq 'free') {
+    # unrar-free has no reliable way of writing a member to its output
+    my($listed_bytes) = 0;  $listed_bytes += $_->[1]  for @list;
+    mkdir("$tempdir/parts/rar", 0750)
+      or die "Can't mkdir $tempdir/parts/rar: $!";
     my($proc_fh,$pid) =
-      run_command(undef, "&1", $unrar, qw(x -inul -ver -o- -kb),
-                  @common_rar_switches, '--',
-                  $part->full_name, "$tempdir/parts/rar/");
-    my($output) = ''; while (defined($_ = $proc_fh->getline)) { $output .= $_ }
-    my($err); $proc_fh->close or $err = $!; my($retval) = retcode($?);
-    if (!grep { $_ == $retval } (0,1,3)) {  # not one of: SUCCESS, WARNING, CRC
-      do_log(-1, 'unrar '.exit_status_str($?,$err));
+      run_command(undef, "&1", $unrar, qw(x -inul -o-), @common_rar_switches,
+                  '--', $fn, "$tempdir/parts/rar/");
+    while (defined($_ = $proc_fh->getline)) {}
+    my($err1); $proc_fh->close or $err1 = $!;
+    if (!grep { $_ == retcode($?) } (0,1,3)) {
+      do_log(-1, 'unrar '.exit_status_str($?,$err1));
     }
+    my($extracted_bytes) = 0;
     my($errn) = lstat("$tempdir/parts/rar") ? 0 : 0+$!;
     if ($errn != ENOENT) {
-      my($b) = flatten_and_tidy_dir("$tempdir/parts/rar","$tempdir/parts",$part);
-      consumed_bytes($b, 'do_unrar');
+      ($extracted_bytes) =
+        flatten_and_tidy_dir("$tempdir/parts/rar","$tempdir/parts",$part);
+      consumed_bytes($extracted_bytes, 'do_unrar');
+    }
+    if ($extracted_bytes != $listed_bytes) {
+      do_log(1, "do_unrar: $extracted_bytes bytes extracted, ".
+                "$listed_bytes bytes listed");
+      $incomplete++;
+    }
+  } else {
+    for my $member (@list) {
+      my($name,$size) = @$member;
+      if ($name =~ /^\@/) {
+        # unrar would take it for the name of a file holding a list of names
+        do_log(1, "do_unrar: not extracting a member with an unsafe name: ".
+                  "\"$name\"");
+        &$phantom_part($name, 'U');
+        $incomplete++;
+        next;
+      }
+      my($newpart_obj) = Amavis::Unpackers::Part->new("$tempdir/parts",$part);
+      $item_num++;
+      $newpart_obj->mime_placement("$parent_placement/$item_num");
+      $newpart_obj->name_declared($name);  # store tainted name
+      my($newpart) = $newpart_obj->full_name;
+      do_log(5,"do_unrar: extracting \"$name\" to file $newpart");
+      my($proc_fh,$pid) =
+        run_command(undef, undef, $unrar, 'p', '-inul', @common_rar_switches,
+                    '--', $fn, untaint($name));
+      my($rv,$rerr) = run_command_copy($newpart,$proc_fh);
+      my($stored) = 0 + (-s $newpart);
+      $newpart_obj->size($stored);
+      if (retcode($rv) != 0 || $stored != $size) {
+        do_log(1, sprintf("do_unrar: member \"%s\": %d of %d bytes, %s",
+                          $name, $stored, $size, exit_status_str($rv,$rerr)));
+        $newpart_obj->attributes_add('U');
+        $incomplete++;
+      }
     }
   }
-  if ($encryptedcount) {
+  if (!@list || $incomplete || $encryptedcount || $unparsed) {
     do_log(1, sprintf(
-      "do_unrar: %s, %d members are encrypted, %s extracted, archive retained",
-      $part->base_name, $encryptedcount, !@list ? 'none' : 0+@list ));
+      "do_unrar: %s, not every member could be extracted (%d listed, ".
+      "%d not there in full, %d encrypted, %d lines of the listing not ".
+      "understood), archive retained",
+      $part->base_name, scalar(@list), $incomplete, $encryptedcount,
+      $unparsed));
     return 2;
   }
   1;
+}
+
+# The programs are not given the archive under the name it has among the
+# other parts of the message (p001, p002, ...): unrar-free 0.3 takes files
+# with such names in one directory for the volumes of one archive, and then
+# fails to read any of them. They get a hard link to it instead, by itself in
+# a directory of its own.
+#
+sub do_unrar($$) {
+  my($part, $tempdir) = @_;
+  my($srcdir) = "$tempdir/parts/rar-src";  my($fn) = "$srcdir/archive.rar";
+  mkdir($srcdir, 0750) or die "Can't mkdir $srcdir: $!";
+  my($sts) = eval {
+    link($part->full_name, $fn)
+      or die sprintf("Can't link %s to %s: %s", $part->full_name, $fn, $!);
+    do_unrar_members($part, $tempdir, $fn);
+  };
+  my($eval_stat) = $@;
+  my($errn) = lstat($fn) ? 0 : 0+$!;
+  $errn == ENOENT or unlink($fn) or die "Can't remove $fn: $!";
+  rmdir($srcdir) or die "Can't remove directory $srcdir: $!";
+  die $eval_stat  if $eval_stat ne '';
+  $sts;
 }
 
 # use external program to expand LHA archives
