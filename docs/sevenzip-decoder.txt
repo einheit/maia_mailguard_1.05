@@ -29,10 +29,10 @@ Nothing changes until 7-Zip is both installed and configured.
 Turning it on
 -------------
 
-1. Install 7-Zip. The package is called 7zip on Debian and Ubuntu, 7-zip
-   on FreeBSD, and p7zip plus p7zip-plugins (from EPEL) on RHEL and its
-   relatives. Any of the programs 7zz, 7z, 7za or 7zr will do, but they
-   are not equal:
+1. Install 7-Zip. The package is called 7zip on Debian, Ubuntu, Arch and
+   Fedora, 7-zip on FreeBSD, and on RHEL and its relatives it comes from
+   EPEL: 7zip on version 10, p7zip plus p7zip-plugins on version 9. Any of
+   the programs 7zz, 7z, 7za or 7zr will do, but they are not equal:
 
      7zz, 7z   all of the types above
      7za       7z, xz, lzma, zip, bzip2, compress, cab, tar, zst
