@@ -79,6 +79,7 @@ use POSIX;
 use Net::SMTP;
 use Template;
 use Data::UUID;
+use Encode qw(decode FB_CROAK);
 
 # prototypes
 sub fatal($);
@@ -86,6 +87,8 @@ sub output($);
 sub get_config_value($$);
 sub phrase_generate();
 sub generate_confirm_token($$);
+sub to_ascii_html($);
+sub db_text($);
 
 # name of this script
 my $script_name = "send-quarantine-digests";
@@ -228,9 +231,12 @@ my $domain_admin_sth = $dbh->prepare($query)
 # performance doesn't really matter in this application, but there is no
 # sense in wasting db resources (which COULD be at a premium).
 
+# One statement per report type. (They used to be keyed by sort order, so
+# types sharing one, such as virus, attachment and header by default, all
+# got the statement of whichever was prepared first, and the digest listed
+# the same items under each of their headings.)
 my %report_statements;
 while (my($element, $sort) = each(%sort)) {
-    next if exists $report_statements{$sort};
     my %report_type_lookup = (
            'ham'         => 'H',
            'spam'        => 'S',
@@ -251,7 +257,7 @@ $query .= <<"endSQL;";
   ORDER BY mm.$sort
 endSQL;
 
-    $report_statements{$sort} = $dbh->prepare($query)
+    $report_statements{$element} = $dbh->prepare($query)
   or fatal(sprintf("Couldn't prepare query: %s", $dbh->errstr));
 }
 
@@ -284,14 +290,16 @@ while (my @row3 = $users_sth->fetchrow_array()) {
                 'recipient'       => $user_email,
                 'titles'          => $titles,
                 'baseurl'         => $base_url,
-                'report_types'    => ""
+                'report_types'    => "",
+                'expiry_period'   => get_config_value($dbh, "expiry_period")
                );
 
     # We need to use an array to Separate Report Elements, since hashes can't keep reliable ordering
     my $report_count = 0;
     my $at_least_one = 0;
     for my $report_element (@report_order) {
-        $sth = $report_statements{$sort{$report_element}};
+        $sth = $report_statements{$report_element};
+        next if !defined $sth;  # a type with no sort order is not reported
         
         $sth->execute($user_id)
                   or fatal(sprintf("Couldn't execute query: %s", $dbh->errstr));
@@ -301,6 +309,8 @@ while (my @row3 = $users_sth->fetchrow_array()) {
             $vars{'report_types'} .= '&' . "report_" . $report_element . "=true";
             while (@row = $sth->fetchrow_array()) {
                 $token = $received_date = $score = $sender = $subject = $mail_id = "";
+                $row[3] = db_text($row[3]);
+                $row[4] = db_text($row[4]);
                 $token = $1 if $row[0] =~  /^([a-zA-Z0-9]+)$/si; # untaint
                 $received_date = $1 if $row[1] =~ /^(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})(\.\d*)*$/si; # untaint
                 # MySQL and MariaDB store the score as a float and hand back 12 for
@@ -353,6 +363,7 @@ while (my @row3 = $users_sth->fetchrow_array()) {
                     OUTPUT => \$output });
 
         if ($user_email =~ /^@/) { #domain address, mail to admins instead
+            $vars{'recipient'} = "Domain Account <$user_email>";
             $domain_admin_sth->execute($user_email)
               or fatal(sprintf("Couldn't execute query: %s", $dbh->errstr));
             while (my @admin_row = $domain_admin_sth->fetchrow_array()) {
@@ -361,7 +372,7 @@ while (my @row3 = $users_sth->fetchrow_array()) {
                  output("uid: $uid $admin_row[2]");
                  $vars{'maia_user_id'} = $uid;
                  $vars{'confirm_token'} = generate_confirm_token($dbh, $uid);
-                 $vars{'recipient'} = "Domain Account <$vars{'recipient'}>";
+                 $output = '';  # Template appends; each admin gets one digest
                  $template->process("digest.tpl", \%vars)
                      || fatal(sprintf("Template process failed: %s", $template->error()));
                  send_message($smtp, $admin, $user_email, $admin_email, $output);
@@ -405,7 +416,7 @@ sub send_message($$$$$) {
     $smtp->mail($admin_email);
     $smtp->to($recip);
     $smtp->data();
-    $smtp->datasend($output);
+    $smtp->datasend(to_ascii_html($output));
     $smtp->dataend();
 }
 
@@ -469,6 +480,41 @@ sub phrase_generate() {
     }
 
     return $uuid . $rnd_passwd ;
+}
+
+# Subjects and senders can hold any character, and the digest template
+# declares a character set of its own (ISO-8859-1 in the stock one, and
+# sites may have edited theirs). Writing every character beyond ASCII in the
+# HTML body as a numeric character reference (&#233; for e-acute) shows it
+# correctly whatever that declaration says, and keeps the message 7-bit.
+# The header lines above the first empty line are left alone.
+sub to_ascii_html($) {
+    my ($message) = @_;
+    my ($head, $body) = split(/\n\n/, $message, 2);
+    return $message if !defined $body;
+    $body =~ s/([^\x00-\x7f])/sprintf('&#%d;', ord($1))/ge;
+    return "$head\n\n$body";
+}
+
+# maiad stores subjects as UTF-8, but how they come back depends on the
+# database driver:
+# - DBD::mysql/MariaDB hands back the UTF-8 bytes;
+# - DBD::Pg hands back characters. maiad passes its UTF-8 bytes to DBD::Pg
+#   without saying they are UTF-8, so DBD::Pg takes each byte for a
+#   character of its own and the text is stored encoded twice ("Caf\x{c3}\x{a9}"
+#   for "Caf\x{e9}"). Such text consists of characters below 256 that together
+#   are valid UTF-8; it is decoded once more. Text that is really in that
+#   range ("K\x{f6}ln") is not valid UTF-8 that way and is left alone.
+# Returns characters in every case.
+sub db_text($) {
+    my ($text) = @_;
+    return $text if !defined $text;
+    return decode('UTF-8', $text) if !utf8::is_utf8($text);
+    return $text if $text =~ /[^\x00-\xff]/ || $text !~ /[\x80-\xff]/;
+    my $bytes = $text;
+    utf8::downgrade($bytes);
+    my $once_more = eval { decode('UTF-8', $bytes, FB_CROAK) };
+    return defined $once_more ? $once_more : $text;
 }
 
 # generate the random confirmation token
