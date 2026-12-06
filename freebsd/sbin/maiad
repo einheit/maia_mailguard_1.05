@@ -458,8 +458,8 @@ $spam_check_positive_ttl = 30*60;
 $SYSLOG_LEVEL = 'mail.debug';
 
 $enable_db = 0;           # load optional modules Amavis::DB & Amavis::DB::SNMP
-$enable_global_cache = 0; # with $enable_db: (re)create the database files
-                          # at startup; there is no result cache any more
+$enable_global_cache = 0; # no effect: there is no result cache any more;
+                          # still accepted so that existing configs load
 
 # Where to find SQL server(s) and database to support SQL lookups?
 # A list of triples: (dsn,user,passw). Specify more than one
@@ -7914,7 +7914,7 @@ sub pre_loop_hook {
     elsif ($errn)         { die "TEMPBASE directory inaccessible, $!: $name" }
     elsif (!-d _)         { die "TEMPBASE is not a directory: $name" }
     elsif (!-w _)         { die "TEMPBASE directory is not writable: $name" }
-    if ($enable_global_cache && $extra_code_db) {
+    if ($extra_code_db) {  # i.e. $enable_db is on
       my($name) = $db_home;
       $name = "$daemon_chroot_dir $name"  if $daemon_chroot_dir ne '';
       $errn = stat($db_home) ? 0 : 0+$!;
@@ -10883,7 +10883,9 @@ sub init($) {
   my($predelete) = @_;  # delete existing db files first?
   my($name) = $db_home;
   $name = "$daemon_chroot_dir $name"  if $daemon_chroot_dir ne '';
-  if ($predelete) {     # delete old database files
+  if ($predelete) {     # delete old database files; this includes cache.db
+                        # and cache-expiry.db of the former result cache,
+                        # which are no longer created
     local(*DIR); my($f);
     opendir(DIR,$db_home) or die "Can't open directory $name: $!";
     while (defined($f = readdir(DIR))) {
@@ -10900,13 +10902,6 @@ sub init($) {
   defined $env or die "BDB bad db env. at $db_home: $BerkeleyDB::Error, $!.";
   do_log(0, sprintf("Creating db in %s/; BerkeleyDB %s, libdb %s",
                     $name, BerkeleyDB->VERSION, $BerkeleyDB::db_version));
-  my($dbc) = BerkeleyDB::Hash->new(
-    -Filename=>'cache.db', -Flags=>DB_CREATE, -Env=>$env );
-  defined $dbc or die "BDB no dbC: $BerkeleyDB::Error, $!.";
-  my($dbq) = BerkeleyDB::Queue->new(
-    -Filename=>'cache-expiry.db', -Flags=>DB_CREATE, -Env=>$env,
-    -Len=>15+1+32 );  # '-ExtentSize' needs DB 3.2.x, e.g. -ExtentSize=>2
-  defined $dbq or die "BDB no dbQ: $BerkeleyDB::Error, $!.";
   my($dbs) = BerkeleyDB::Hash->new(
     -Filename=>'snmp.db', -Flags=>DB_CREATE, -Env=>$env );
   defined $dbs or die "BDB no dbS: $BerkeleyDB::Error, $!.";
@@ -10915,7 +10910,7 @@ sub init($) {
   defined $dbn or die "BDB no dbN: $BerkeleyDB::Error, $!.";
 
   Amavis::DB::SNMP::put_initial_snmp_data($dbs);
-  for my $db ($dbc, $dbq, $dbs, $dbn)
+  for my $db ($dbs, $dbn)
     { $db->db_close==0 or die "BDB db_close: $BerkeleyDB::Error, $!." }
 }
 
