@@ -92,6 +92,15 @@
 	die("Connection failed: " . $e->getMessage());
     }
 
+    // PostgreSQL: PDO hands a bytea column over as a stream, not a string.
+    // In databases made from the current schema the mail itself, its sender
+    // and recipients and users' addresses are bytea, and the code reading
+    // them expects strings. Have every column fetched as a string; a bytea
+    // value then arrives as the bytes that were stored.
+    if ($dbh->getAttribute(PDO::ATTR_DRIVER_NAME) === 'pgsql') {
+	$dbh->setAttribute(PDO::ATTR_STRINGIFY_FETCHES, true);
+    }
+
     /* include files that were once in this file */
     require_once "maia_db/admin.php";
     require_once "maia_db/wblist.php";
