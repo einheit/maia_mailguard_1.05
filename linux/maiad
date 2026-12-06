@@ -3086,6 +3086,83 @@ sub maia_get_database_type($) {
     return validate($dbh->{Driver}->{Name}, '^([a-z]+)$', 'si');
 }
 
+# PostgreSQL, text: true if this is a PostgreSQL connection which talks UTF-8.
+# Only then is text handed to DBD::Pg as characters (see maia_db_text).
+# The answer is kept with the database handle. (not exported)
+sub maia_pg_talks_utf8($) {
+    my ($dbh) = @_;
+    return 0 if maia_get_database_type($dbh) !~ /^pg$/si;
+    if (!defined $dbh->{private_maia_pg_utf8}) {
+        my ($enc) = eval { $dbh->selectrow_array("SHOW client_encoding") };
+        $dbh->{private_maia_pg_utf8} =
+            (defined $enc && $enc =~ /^UTF-?8$/i) ? 1 : 0;
+        do_log(3, sprintf("Maia: [pg_talks_utf8] client encoding is %s",
+                          defined $enc ? $enc : 'unknown'));
+    }
+    return $dbh->{private_maia_pg_utf8};
+}
+
+# Prepares UTF-8 text (a subject, a file name) for a text column.
+#
+# maiad holds such text as UTF-8 bytes. DBD::Pg, on a connection which talks
+# UTF-8, takes a string of bytes for Latin-1 text and encodes it once more:
+# "Caf\xc3\xa9" is stored as four characters where "Caf\x{e9}" was meant, and
+# shows as such in the quarantine lists. Handing over characters instead gets
+# the text stored as it is.
+#
+# Bytes which are not valid UTF-8 are returned as they are and so stored the
+# way they always were, a character for each byte: nothing is lost and no
+# value can be refused. Anything else is left alone as well: MySQL, and a
+# PostgreSQL database in LATIN1 or SQL_ASCII, where a byte is a character
+# and the text comes back as it went in. (not exported)
+sub maia_db_text($$) {
+    my ($dbh, $text) = @_;
+    return $text if !defined $text || $text !~ /[\x80-\xff]/;
+    return $text if !maia_pg_talks_utf8($dbh);
+    my $bytes = $text;
+    my $chars = eval { Encode::decode('UTF-8', $bytes, Encode::FB_CROAK()) };
+    return defined $chars ? $chars : $text;
+}
+
+# PostgreSQL, binary: true if the given column is of type bytea, as in
+# databases made from the current schema (older ones have text there).
+# A value for a bytea column has to be bound as binary: left untyped, the
+# server reads it as text in its "escape" notation, where a backslash starts
+# an escape (mail containing C:\Users is refused, \\ becomes \) and bytes
+# beyond ASCII get re-encoded. The answer is kept with the handle.
+# (not exported)
+sub maia_pg_is_bytea($$$) {
+    my ($dbh, $table, $column) = @_;
+    return 0 if maia_get_database_type($dbh) !~ /^pg$/si;
+    my $known = $dbh->{private_maia_pg_bytea};
+    $dbh->{private_maia_pg_bytea} = $known = {} if !defined $known;
+    if (!exists $known->{"$table.$column"}) {
+        my ($type) = eval {
+            $dbh->selectrow_array(
+                "SELECT atttypid::regtype::text FROM pg_attribute " .
+                "WHERE attrelid = ?::regclass AND attname = ? " .
+                "AND NOT attisdropped", undef, $table, $column) };
+        $known->{"$table.$column"} =
+            (defined $type && $type eq 'bytea') ? 1 : 0;
+        do_log(3, sprintf("Maia: [pg_is_bytea] %s.%s is of type %s",
+                          $table, $column, defined $type ? $type : 'unknown'));
+    }
+    return $known->{"$table.$column"};
+}
+
+# Binds a value to a placeholder: as binary where the column is bytea,
+# plainly otherwise. (not exported)
+sub maia_bind_bytes($$$$$$) {
+    my ($dbh, $sth, $position, $value, $table, $column) = @_;
+    if (maia_pg_is_bytea($dbh, $table, $column)) {
+        require DBD::Pg;
+        return $sth->bind_param($position, $value,
+                                { pg_type => DBD::Pg::PG_BYTEA() });
+    }
+    return $sth->bind_param($position, $value);
+}
+
+
 
 # Returns MySQL's max_allowed_packet size, in bytes
 sub maia_get_mysql_size_limit($) {
@@ -3828,6 +3905,10 @@ sub maia_store_mail($$$$$@) {
        }
     }
     $subject = maia_decode_subject($subject, $document_charset);
+    $subject =~ s/\0//g;  # PostgreSQL takes no NUL in text
+    # as characters where the database wants them, which also makes the
+    # limit of 255 count characters and never cut one in two
+    $subject = maia_db_text($dbh, $subject);
     $subject = substr($subject, 0, 255) if length($subject) > 255;
     $subject = untaint($subject);
     $sender = substr($sender, 0, 255) if length($sender) > 255;
@@ -3870,7 +3951,13 @@ sub maia_store_mail($$$$$@) {
             $insert = "INSERT INTO maia_mail (id, received_date, size, sender_email, envelope_to, subject, contents) VALUES (?,NOW(),?,?,?,?,?)";
             $sth = $dbh->prepare($insert)
                 or do_log(0, sprintf("Maia: [store_mail] Couldn't prepare query: %s", $dbh->errstr));
-            $sth->execute($mail_id, $size, $sender, $recipients, $subject, $contents)
+            $sth->bind_param(1, $mail_id);
+            $sth->bind_param(2, $size);
+            maia_bind_bytes($dbh, $sth, 3, $sender, 'maia_mail', 'sender_email');
+            maia_bind_bytes($dbh, $sth, 4, $recipients, 'maia_mail', 'envelope_to');
+            $sth->bind_param(5, $subject);
+            maia_bind_bytes($dbh, $sth, 6, $contents, 'maia_mail', 'contents');
+            $sth->execute()
                 or do_log(0, sprintf("Maia: [store_mail] Couldn't execute query: %s", $dbh->errstr));
         }
 
@@ -4436,6 +4523,7 @@ sub maia_record_banned_files($$@) {
     for my $f (@unique_attachments) {
 	    $file_name = validate($f, '^.+?N=(\S+).*$', 'si') || 'unknown';
 	    $file_type = validate($f, '^.+?T=([^, ]+),*.+$', 'si') || 'unknown';
+	    $file_name = maia_db_text($dbh, $file_name);
 
         # create a reference to this file from the mail item itself
         $select = "SELECT mail_id, file_name FROM maia_banned_attachments_found WHERE mail_id = ? AND file_name = ?";
