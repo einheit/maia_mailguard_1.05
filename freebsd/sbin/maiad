@@ -725,38 +725,55 @@ $map_full_type_to_short_type_re = Amavis::Lookup::RE->new(
   [qr/^directory\z/                   => 'dir'],
   [qr/^can't (stat|read)\b/           => 'dat'],  # file(1) diagnostics
   [qr/^cannot open\b/                 => 'dat'],  # file(1) diagnostics
-  [qr/^ERROR: Corrupted\b/            => 'dat'],  # file(1) diagnostics
+  [qr/^ERROR:/                        => 'dat'],  # file(1) diagnostics
   [qr/can't read magic file|couldn't find any magic files/ => 'dat'],
   [qr/^data\z/                        => 'dat'],
 
   [qr/^ISO-8859.*\btext\b/            => 'txt'],
   [qr/^Non-ISO.*ASCII\b.*\btext\b/    => 'txt'],
   [qr/^Unicode\b.*\btext\b/i          => 'txt'],
+  [qr/^UTF.* Unicode text\b/i         => 'txt'],
   [qr/^'diff' output text\b/          => 'txt'],
   [qr/^GNU message catalog\b/         => 'mo'],
-  [qr/^PGP encrypted data\b/          => 'pgp'],
+
+  [qr/^PGP message [Ss]ignature\b/    => ['pgp','pgp.asc'] ],
+  [qr/^PGP message.*[Ee]ncrypted\b/   => ['pgp','pgp.enc'] ],
+  [qr/^PGP message\z/                 => ['pgp','pgp.enc'] ],
+  [qr/^(?:PGP|GPG) encrypted data\b/  => ['pgp','pgp.enc'] ],
+  [qr/^PGP public key\b/              => ['pgp','pgp.asc'] ],
   [qr/^PGP armored data( signed)? message\b/ => ['pgp','pgp.asc'] ],
-  [qr/^PGP armored\b/                 =>        ['pgp','pgp.asc'] ],
+  [qr/^PGP armored\b/                 => ['pgp','pgp.asc'] ],
+  [qr/^PGP\b/                         => 'pgp' ],
 
 ### 'file' is a bit too trigger happy to claim something is 'mail text'
 # [qr/^RFC 822 mail text\b/           => 'mail'],
   [qr/^(ASCII|smtp|RFC 822) mail text\b/ => 'txt'],
 
-  [qr/^JPEG image data\b/             =>['image','jpg'] ],
-  [qr/^GIF image data\b/              =>['image','gif'] ],
-  [qr/^PNG image data\b/              =>['image','png'] ],
-  [qr/^TIFF image data\b/             =>['image','tif'] ],
-  [qr/^PCX\b.*\bimage data\b/         =>['image','pcx'] ],
-  [qr/^PC bitmap data\b/              =>['image','bmp'] ],
+  [qr/^JPEG image data\b/             => ['image','jpg'] ],
+  [qr/^GIF image data\b/              => ['image','gif'] ],
+  [qr/^PNG image data\b/              => ['image','png'] ],
+  [qr/^TIFF image data\b/             => ['image','tif'] ],
+  [qr/^PCX\b.*\bimage data\b/         => ['image','pcx'] ],
+  [qr/^PC bitmap data\b/              => ['image','bmp'] ],
+  [qr/^SVG Scalable Vector Graphics image\b/ => ['image','svg'] ],
 
-  [qr/^MP2\b/                         =>['audio','mpa','mp2'] ],
-  [qr/^MP3\b/                         =>['audio','mpa','mp3'] ],
-  [qr/^MPEG video stream data\b/      =>['movie','mpv'] ],
-  [qr/^MPEG system stream data\b/     =>['movie','mpg'] ],
-  [qr/^MPEG\b/                        =>['movie','mpg'] ],
-  [qr/^Microsoft ASF\b/               =>['movie','wmv'] ],
-  [qr/^RIFF\b.*\bAVI\b/               =>['movie','avi'] ],
-  [qr/^RIFF\b.*\bWAVE audio\b/        =>['audio','wav'] ],
+  [qr/^MP2\b/                         => ['audio','mpa','mp2'] ],
+  [qr/^MP3\b/                         => ['audio','mpa','mp3'] ],
+  [qr/\bMPEG ADTS, layer III\b/       => ['audio','mpa','mp3'] ],
+  [qr/^ISO Media, MPEG v4 system, 3GPP\b/ => ['audio','mpa','3gpp'] ],
+  [qr/^ISO Media, MPEG v4 system\b/   => ['audio','mpa','m4a','m4b'] ],
+  [qr/^FLAC audio bitstream data\b/   => ['audio','flac'] ],
+  [qr/^Ogg data, FLAC audio\b/        => ['audio','oga'] ],
+  [qr/^Ogg data\b/                    => ['audio','ogg'] ],
+
+  [qr/^MPEG video stream data\b/      => ['movie','mpv'] ],
+  [qr/^MPEG system stream data\b/     => ['movie','mpg'] ],
+  [qr/^MPEG\b/                        => ['movie','mpg'] ],
+  [qr/^Matroska data\b/               => ['movie','mkv'] ],
+  [qr/^Microsoft ASF\b/               => ['movie','wmv'] ],
+  [qr/^RIFF\b.*\bAVI\b/               => ['movie','avi'] ],
+  [qr/^RIFF\b.*\banimated cursor\b/   => ['movie','ani'] ],
+  [qr/^RIFF\b.*\bWAVE audio\b/        => ['audio','wav'] ],
 
   [qr/^Macromedia Flash data\b/       => 'swf'],
   [qr/^HTML document text\b/          => 'html'],
@@ -766,52 +783,70 @@ $map_full_type_to_short_type_re = Amavis::Lookup::RE->new(
   [qr/^PDF document\b/                => 'pdf'],
   [qr/^Rich Text Format data\b/       => 'rtf'],
   [qr/^Microsoft Office Document\b/i  => 'doc'],  # OLE2: doc, ppt, xls, ...
+  [qr/^Microsoft Word\b(?! 2007\+)/i  => 'doc'],  # but not .docx, a ZIP
+  [qr/^Microsoft Installer\b/i        => 'doc'],  # file(1) may misclassify
+  [qr/^Composite Document File V2 Document\b/i => 'cdf-ms'],  # doc, xls, ...
+  [qr/^ms-windows meta(file|font)\b/i => 'wmf'],
   [qr/^LaTeX\b.*\bdocument text\b/    => 'lat'],
   [qr/^TeX DVI file\b/                => 'dvi'],
   [qr/\bdocument text\b/              => 'txt'],
   [qr/^compiled Java class data\b/    => 'java'],
   [qr/^MS Windows 95 Internet shortcut text\b/ => 'url'],
+  [qr/^Compressed Google KML Document\b/ => 'kmz'],
 
   [qr/^frozen\b/                      => 'F'],
   [qr/^gzip compressed\b/             => 'gz'],
   [qr/^bzip compressed\b/             => 'bz'],
   [qr/^bzip2 compressed\b/            => 'bz2'],
+  [qr/^lzip compressed\b/             => 'lzip'],
+  [qr/^lrz compressed\b/              => 'lrz'],
   [qr/^lzop compressed\b/             => 'lzo'],
+  [qr/^LZ4 compressed\b/              => 'lz4'],
   [qr/^compress'd/                    => 'Z'],
   [qr/^Zip archive\b/i                => 'zip'],
   [qr/^RAR archive\b/i                => 'rar'],
   [qr/^LHa.*\barchive\b/i             => 'lha'],  # or .lzh
   [qr/^ARC archive\b/i                => 'arc'],
   [qr/^ARJ archive\b/i                => 'arj'],
+  [qr/^ACE archive\b/i                => 'ace'],
   [qr/^Zoo archive\b/i                => 'zoo'],
   [qr/^(\S+\s+)?tar archive\b/i       => 'tar'],
   [qr/^(\S+\s+)?cpio archive\b/i      => 'cpio'],
+  [qr/^StuffIt Archive\b/i            => 'sit'],
   [qr/^Debian binary package\b/i      => 'deb'], # standard Unix archive (ar)
   [qr/^current ar archive\b/i         => 'a'],   # standard Unix archive (ar)
   [qr/^RPM\b/                         => 'rpm'],
   [qr/^(Transport Neutral Encapsulation Format|TNEF)\b/i => 'tnef'],
-  [qr/^Microsoft cabinet file\b/i     => 'cab'],
+  [qr/^Microsoft Cabinet (file|archive)\b/i => 'cab'],
+  [qr/^InstallShield Cabinet file\b/  => 'installshield'],
 
   [qr/^(uuencoded|xxencoded)\b/i      => 'uue'],
   [qr/^binhex\b/i                     => 'hqx'],
   [qr/^(ASCII|text)\b/i               => 'asc'],
   [qr/^Emacs.*byte-compiled Lisp data/i => 'asc'],  # BinHex with an empty line
-  [qr/\bscript text executable\b/     => 'txt'],
+  [qr/\bscript\b.* text executable\b/ => 'txt'],
 
-  [qr/^MS-DOS\b.*\bexecutable\b/      => ['exe','exe-ms'] ],
-  [qr/^MS Windows\b.*\bexecutable\b/  => ['exe','exe-ms'] ],
+  [qr/^MS Windows\b.*\bDLL\b/                 => ['exe','dll'] ],
+  [qr/\bexecutable for MS Windows\b.*\bDLL\b/ => ['exe','dll'] ],
+  [qr/\bexecutable \(DLL\).*\bfor MS Windows\b/ => ['exe','dll'] ],
+  [qr/^MS-DOS executable \(built-in\)/        => 'asc'],  # starts with LZ
+  [qr/^(MS-)?DOS executable\b.*\bDLL\b/       => ['exe','dll'] ],
+  [qr/^MS Windows\b.*\bexecutable\b/          => ['exe','exe-ms'] ],
+  [qr/\bexecutable\b.*\bfor MS Windows\b/     => ['exe','exe-ms'] ],
+  [qr/^COM executable for DOS\b/              => 'asc'],  # misclassified?
+  [qr/^DOS executable \(COM\)/                => 'asc'],  # misclassified?
+  [qr/^(MS-)?DOS executable\b(?!.*\(COM\))/   => ['exe','exe-ms'] ],
   [qr/^PA-RISC.*\bexecutable\b/       => ['exe','exe-unix'] ],
   [qr/^ELF .*\bexecutable\b/          => ['exe','exe-unix'] ],
   [qr/^COFF format .*\bexecutable\b/  => ['exe','exe-unix'] ],
   [qr/^executable \(RISC System\b/    => ['exe','exe-unix'] ],
   [qr/^VMS\b.*\bexecutable\b/         => ['exe','exe-vms'] ],
-
   [qr/\bexecutable\b/i                => 'exe'],
-  [qr/^MS Windows\b.*\bDLL\b/         => 'dll'],
-  [qr/\bshared object, \b/i           => 'so'],
-  [qr/\brelocatable, \b/i             => 'o'],
+
+  [qr/\bshared object, /i             => 'so'],
+  [qr/\brelocatable, /i               => 'o'],
   [qr/\btext\b/i                      => 'asc'],
-  [qr/.*/                             => 'dat'],  # catchall
+  [qr/^/                              => 'dat'],  # catchall
 
 );
 
