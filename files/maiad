@@ -10383,7 +10383,11 @@ sub add_forwarding_header_edits_per_recip($$$$$$$$$$$) {
       }
       if ($do_tag2) {
         $hdr_edits->append_header('X-Spam-Flag', 'YES');
-        $hdr_edits->append_header('X-Spam-Report', $spam_report,1)
+        # the report may hold any octet, 8-bit text of the message included,
+        # and no character set comes with it: sanitize it, as there is
+        # nothing to encode it by
+        $hdr_edits->append_header('X-Spam-Report',
+                                  sanitize_str($spam_report,1), 1)
           if $spam_report ne '' && c('sa_spam_report_header');
       }
       if ($do_subj || $do_subj_u) {
@@ -10724,7 +10728,8 @@ sub do_spam($$$) {
     my($slc) = c('sa_spam_level_char');
     $hdr_edits->append_header('X-Spam-Level',
                               $slc x min(0+$spam_level,64))  if $slc ne '';
-    $hdr_edits->append_header('X-Spam-Report', $spam_report,1)
+    $hdr_edits->append_header('X-Spam-Report',
+                                  sanitize_str($spam_report,1), 1)
       if c('sa_spam_report_header') && $spam_report ne '';
     do_quarantine($conn,$msginfo,$hdr_edits,\@q_addr,$q_method,'QuarSpamMsgs');
   }
