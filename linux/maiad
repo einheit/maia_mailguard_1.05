@@ -10202,9 +10202,17 @@ sub find_external_programs($) {
               $found));
     }
   }
-  do_log(-1, 'No $pax: tar archives will be read with Archive::Tar, '.
-             'cpio and rpm archives will not be unpacked ($cpio is not '.
-             'used for unpacking)')  if !defined $Amavis::Conf::pax;
+  if (!defined $Amavis::Conf::pax) {
+    # cpio and rpm archives are left to 7-Zip, if the full program is there
+    # (7za and 7zr do not read them); $sevenzip comes with the 7-Zip decoder
+    my($sz) = $Amavis::Conf::sevenzip;
+    my($by_7zip) = defined $sz && $sz ne '' && $sz !~ m{(?:^|/)7z[ar](?:\s|\z)};
+    do_log(-1, 'No $pax: tar archives will be read with Archive::Tar, '.
+               'cpio and rpm archives '.
+               ($by_7zip ? 'will be unpacked with 7-Zip'
+                         : 'will not be unpacked').
+               ' ($cpio is not used for unpacking)');
+  }
   # map program name hints to full paths
   my($tier) = 'primary';  # primary, secondary, ...   av scanners
   for my $f (@{ca('av_scanners')}, "\000", @{ca('av_scanners_backup')}) {
@@ -14272,8 +14280,9 @@ sub decompose_part($$) {
     # can not be relied upon to keep the extracted files inside the target
     # directory (CVE-2015-1197). With pax(1) at hand, tar, cpio and rpm
     # archives are unpacked with it. Without it tar archives are read with
-    # Archive::Tar, and cpio and rpm archives are left packed, as they are
-    # handed to the virus scanner anyway.
+    # Archive::Tar, and cpio and rpm archives are left to 7-Zip further down;
+    # with no 7-Zip either they stay packed, as they are handed to the virus
+    # scanner anyway.
     grep(/^rpm\z/,@ts)  && defined $rpm2cpio && defined $pax
               && return do_uncompress($part,$tempdir,$rpm2cpio);
     grep(/^(cpio|tar)\z/,@ts) && defined $pax
