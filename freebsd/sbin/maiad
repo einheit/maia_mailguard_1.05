@@ -12257,7 +12257,6 @@ BEGIN {
 }
 use Errno qw(ENOENT EACCES);
 use IO::File qw(O_RDONLY O_WRONLY O_RDWR O_APPEND O_CREAT O_EXCL);
-use File::Temp ();
 use MIME::Base64;
 
 BEGIN {
@@ -12326,15 +12325,25 @@ sub prepare_tempdir($) {
     # invent a name for a temporary directory for this child, and create it.
     # The name ends in a random part, so that it is never the name of a
     # directory which was left behind with its contents kept as evidence.
-    my($dirtemplate) = sprintf("maia-%s-%05d-XXXXXXXX",
-                               iso8601_timestamp(time,1), $$);
-    my($newdir) = File::Temp::tempdir($dirtemplate, DIR => $TEMPBASE);
-    defined $newdir && $newdir ne ''
-      or die "Can't create a temporary directory $TEMPBASE/$dirtemplate: $!";
-    $newdir = Amavis::Util::untaint($newdir);
+    #
+    # The directory is made with mkdir alone, without a chmod afterwards (as
+    # File::Temp would do): where $TEMPBASE has the set-group-ID bit, so that
+    # a virus scanner running in another group can get at the files, mkdir
+    # hands that bit and the group on to the new directory, and from there
+    # to the directories below it. A chmod would take the bit away again.
+    my($dirbase) = sprintf("%s/maia-%s-%05d-", $TEMPBASE,
+                           iso8601_timestamp(time,1), $$);
+    my(@chars) = ('a'..'z', 'A'..'Z', '0'..'9');
+    my($newdir);
+    for my $attempt (1..20) {
+      my($candidate) = $dirbase . join('', map { $chars[rand @chars] } 1..8);
+      if (mkdir($candidate,0750)) { $newdir = $candidate; last }
+      $!{EEXIST} or die "Can't create directory $candidate: $!";
+    }
+    defined $newdir
+      or die "Can't create a temporary directory ${dirbase}XXXXXXXX, ".
+             "all names tried are taken";
     do_log(4,"prepare_tempdir: created directory $newdir");
-    chmod(0750,$newdir)
-      or die "Can't change protection on directory $newdir: $!";
     my(@st) = lstat($newdir);
     @st or die "Failed to access directory $newdir: $!";
     $self->{tempdir_pers} = $newdir;
