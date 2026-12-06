@@ -13388,56 +13388,98 @@ sub run_av {
     do_log(3,"Using $av_name: (built-in interface)");
     ($scan_status,$output,$virusnames) = &$command(@_);
   } else {
-    my(@args) = split(' ',$args);
-    if (grep { m{^(\{\}/)?\*\z} } @args) {    #  {}/* or *, list each file
+    my(@args_template) = split(' ',$args);
+    my($glob_re) = qr{^(\{\}/)?\*\z};  #  {}/* or *, list each file
+    my($lists_files) = scalar(grep { $_ =~ $glob_re } @args_template);
+    my($k) = 0; my($fnames_last) = $#{$bare_fnames};
+    my($anything_wrong) = 0; my($all_output) = '';
+    $virusnames = [];
+    # Where the arguments list each file, they are handed over in batches
+    # which stay within the size of arguments every system has to accept,
+    # with the scanner run once for each batch. Otherwise it is run once.
+    do {
+      my(@fnames);
+      if ($lists_files) {
+        my($size) = length($command) + 1;
+        for (@args_template)
+          { $size += length($_) + length($tempdir) + 8  if $_ !~ $glob_re }
+        while ($k <= $fnames_last) {
+          my($f) = $bare_fnames->[$k]; my($f_size) = 0;
+          for (@args_template) {
+            if    ($_ eq '{}/*') { $f_size += length("$tempdir/parts/$f")+1 }
+            elsif ($_ eq '*')    { $f_size += length($f)+1 }
+          }
+          # POSIX requires 4 kB as a minimum buffer size for program args;
+          # take as many file names as fit, but at least one
+          last  if @fnames && $size + $f_size > 4000;
+          push(@fnames,$f); $size += $f_size; $k++;
+        }
+      }
       # replace asterisks with bare file names (basenames) if alone or in {}/*
-      local($1);
-      @args = map { !m{^(\{\}/)?\*\z} ? $_
-
-                                  : map {$1.untaint($_)} @$bare_fnames } @args;
-    }
-    for (@args) { s[{}][$tempdir/parts]g }  # replace {} with directory name
-    # NOTE: RAV does not like '</dev/null' in its command!
-    ll(3) && do_log(3, "Using ($av_name): " . join(' ',$command,@args));
-    my($proc_fh,$pid) = run_command(undef, "&1", $command, @args);
-    while( defined($_ = $proc_fh->getline) ) { $output .= $_ }
-    my($err); $proc_fh->close or $err=$!; my($child_stat) = $?;
-    $error_str = exit_status_str($child_stat,$err);
-    my($retval) = WEXITSTATUS($child_stat);
-    local($1); chomp($output); my($output_trimmed) = $output;
-    $output_trimmed =~ s/\r\n/\n/gs;
-    $output_trimmed =~ s/([ \t\n\r])[ \t\n\r]{4,}/$1.../gs;
-    $output_trimmed = "..." . substr($output_trimmed,-800)
-      if length($output_trimmed) > 800;
-    do_log(3, "run_av: $command $error_str, $output_trimmed");
-    # braindead Perl: ""=~/x{0}/ serves as explicit default for an empty regexp
-    if (!WIFEXITED($child_stat)) {
-    } elsif (defined $sts_infected && (
-             ref($sts_infected) eq 'ARRAY'
-                  ? (grep {$_==$retval} @$sts_infected)
-                  : ""=~/x{0}/ && $output=~/$sts_infected/m)) {  # is infected
-      # test for infected first, in case both expressions match
-      $virusnames = [];  # get a list of virus names by parsing output
-      @$virusnames = ref($how_to_get_names) eq 'CODE'
-                          ? &$how_to_get_names($output)
-                          : ""=~/x{0}/ && $output=~/$how_to_get_names/gm;
-      @$virusnames = map { defined $_ ? $_ : () } @$virusnames;
-      $scan_status = 1;  # 'true' indicates virus found
-      do_log(2,"run_av ($av_name): INFECTED: ".join(", ",@$virusnames));
-    } elsif (!defined($sts_clean)) {  # clean, but inconclusive
-      # by convention: undef $sts_clean means result is inconclusive,
-      # file appears clean, but continue scanning with other av scanners,
-      # the current scanner does not want to vouch for it; useful for a
-      # scanner like jpeg checker which tests for one vulnerability only
-      do_log(3,"run_av ($av_name): clean, but inconclusive");
-    } elsif (ref($sts_clean) eq 'ARRAY' ? (grep {$_==$retval} @$sts_clean)
-                          : ""=~/x{0}/ && $output=~/$sts_clean/m) {  # is clean
-      $scan_status = 0;  # 'false' (but defined) indicates no viruses
-      do_log(5,"run_av ($av_name): clean");
-    } else {
-      $error_str = "unexpected $error_str, output=\"$output_trimmed\"";
-    }
-    $output = $output_trimmed  if length($output) > 900;
+      my(@args);
+      for my $arg (@args_template) {
+        local($1);
+        if ($arg =~ $glob_re) {
+          my($prefix) = defined $1 ? $1 : '';
+          push(@args, map { $prefix.untaint($_) } @fnames);
+        } else {
+          push(@args, $arg);
+        }
+      }
+      for (@args) { s[{}][$tempdir/parts]g }  # replace {} with directory name
+      # NOTE: RAV does not like '</dev/null' in its command!
+      ll(3) && do_log(3, "Using ($av_name): " . join(' ',$command,@args));
+      my($proc_fh,$pid) = run_command(undef, "&1", $command, @args);
+      my($t_output) = '';
+      while( defined($_ = $proc_fh->getline) ) { $t_output .= $_ }
+      my($err); $proc_fh->close or $err=$!; my($child_stat) = $?;
+      my($t_error_str) = exit_status_str($child_stat,$err);
+      my($retval) = WEXITSTATUS($child_stat);
+      local($1); chomp($t_output); my($output_trimmed) = $t_output;
+      $output_trimmed =~ s/\r\n/\n/gs;
+      $output_trimmed =~ s/([ \t\n\r])[ \t\n\r]{4,}/$1.../gs;
+      $output_trimmed = "..." . substr($output_trimmed,-800)
+        if length($output_trimmed) > 800;
+      do_log(3, "run_av: $command $t_error_str, $output_trimmed");
+      # braindead Perl: ""=~/x{0}/ serves as explicit default for an empty regexp
+      if (!WIFEXITED($child_stat)) {
+        $error_str = $t_error_str; $anything_wrong = 1;
+      } elsif (defined $sts_infected && (
+               ref($sts_infected) eq 'ARRAY'
+                    ? (grep {$_==$retval} @$sts_infected)
+                    : ""=~/x{0}/ && $t_output=~/$sts_infected/m)) { # is infected
+        # test for infected first, in case both expressions match
+        # get a list of virus names by parsing output
+        my(@t_virusnames) = ref($how_to_get_names) eq 'CODE'
+                            ? &$how_to_get_names($t_output)
+                            : ""=~/x{0}/ && $t_output=~/$how_to_get_names/gm;
+        push(@$virusnames, map { defined $_ ? $_ : () } @t_virusnames);
+        $scan_status = 1;  # 'true' indicates virus found
+        do_log(2,"run_av ($av_name): INFECTED: ".join(", ",@t_virusnames));
+      } elsif (!defined($sts_clean)) {  # clean, but inconclusive
+        # by convention: undef $sts_clean means result is inconclusive,
+        # file appears clean, but continue scanning with other av scanners,
+        # the current scanner does not want to vouch for it; useful for a
+        # scanner like jpeg checker which tests for one vulnerability only
+        do_log(3,"run_av ($av_name): clean, but inconclusive");
+      } elsif (ref($sts_clean) eq 'ARRAY' ? (grep {$_==$retval} @$sts_clean)
+                        : ""=~/x{0}/ && $t_output=~/$sts_clean/m) {  # is clean
+        # 'false' (but defined) indicates no viruses
+        $scan_status = 0  if !defined $scan_status;
+        do_log(5,"run_av ($av_name): clean");
+      } else {
+        $error_str = "unexpected $t_error_str, output=\"$output_trimmed\"";
+        $anything_wrong = 1;
+      }
+      $all_output .= "\n"  if $all_output ne '';
+      $all_output .= length($t_output) > 900 ? $output_trimmed : $t_output;
+    } while ($lists_files && !$anything_wrong && $k <= $fnames_last);
+    # one batch which the scanner could not deal with means the files in it
+    # were not checked: the result is then a failure, unless a virus was
+    # found in an earlier one
+    $scan_status = undef  if $anything_wrong && !$scan_status;
+    $output = length($all_output) > 900 ? "...".substr($all_output,-900)
+                                        : $all_output;
   }
   &$post_code(@_)  if defined $post_code;
   $virusnames = []        if !defined $virusnames;
