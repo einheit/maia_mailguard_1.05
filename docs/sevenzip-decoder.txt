@@ -1,0 +1,74 @@
+Unpacking archives with 7-Zip
+=============================
+
+maiad can use 7-Zip to look inside archives. The decoder is a backport of
+do_7zip from amavis (as of version 2.15.0), where 7-Zip has long been the
+unpacker for a number of archive types.
+
+What it is used for
+-------------------
+
+- 7z, xz, lzma, zst and ISO 9660 files. maiad had no unpacker for these,
+  so its own checks (banned file names and types, nested archives, the
+  limits on the number and size of files) never saw their contents. A
+  virus scanner may or may not open them by itself.
+
+- ZIP archives. 7-Zip is tried first, as in amavis: it reads ZIP64
+  archives and compression methods which the Archive::Zip module does not.
+  If 7-Zip can not make sense of an archive, Archive::Zip is tried.
+  The ZIP file itself is always handed to the virus scanner as well.
+
+- LHA archives. 7-Zip is preferred to the lha program, which amavis no
+  longer uses for them, considering it unsafe.
+
+- bzip2, compress (.Z), cab, arj, cpio, deb, rar and rpm files, but only
+  when the program configured for them is missing.
+
+Nothing changes until 7-Zip is both installed and configured.
+
+Turning it on
+-------------
+
+1. Install 7-Zip. The package is called 7zip on Debian and Ubuntu, 7-zip
+   on FreeBSD, and p7zip plus p7zip-plugins (from EPEL) on RHEL and its
+   relatives. Any of the programs 7zz, 7z, 7za or 7zr will do, but they
+   are not equal:
+
+     7zz, 7z   all of the types above
+     7za       7z, xz, lzma, zip, bzip2, compress, cab, tar, zst
+     7zr       7z, xz, lzma
+
+   Zstandard (zst) files need 7-Zip 24 or later. The 7zip package of
+   Debian and Ubuntu lists RAR archives but only extracts members which
+   are stored without compression, unless 7zip-rar (non-free) is added.
+
+2. New installations have this line in maiad.conf already; add it to an
+   existing one:
+
+     $sevenzip = ['7zz', '7z', '7za', '7zr'];
+
+3. Restart maiad. Its log tells which program was found:
+
+     Found $sevenzip   at /usr/bin/7zz
+
+To do without 7-Zip, comment the line out.
+
+How archives are handled
+------------------------
+
+- A password is never known, so encrypted members are not extracted. Their
+  names are still checked against the banned names, and the archive is
+  passed to the virus scanner as it is. An archive whose list of members
+  is encrypted too is left alone and marked as undecipherable.
+
+- Before anything is extracted, the sizes of the members as stated in the
+  archive are added up and checked against the storage quota, and the
+  number of members is checked against $MAXFILES. A compressed stream
+  (xz, lzma, bzip2, zst) states no dependable size, so it is decompressed
+  through a pipe and stopped as soon as the quota is used up.
+
+- Symbolic links and other special files in an archive are discarded.
+
+- If 7-Zip could not extract all members (a damaged archive, or a
+  compression method the installed program does not know), the members it
+  did extract are examined and the archive is kept for the virus scanner.
