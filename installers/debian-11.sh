@@ -179,6 +179,8 @@ stage "Installing maiad's helper programs"
 apt install -y arc arj cabextract
 apt install -y lzop pax lhasa rpm2cpio
 apt install -y unrar || apt install -y unrar-free || warn "unrar not found"
+# 7-Zip: maiad unpacks 7z, xz, lzma, zst and ISO files with it ($sevenzip)
+apt install -y 7zip || apt install -y p7zip-full || warn "7-Zip not found"
 
 # a handy tool for a quick check
 cp -a ${OS}/extras/check-maia-ports.sh /usr/local/bin/
