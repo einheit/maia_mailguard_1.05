@@ -3831,12 +3831,47 @@ sub maia_token_generate(){
   return untaint($uuid . $rnd_passwd );  
 }  
 
+# Header text that is not inside an RFC 2047 encoded word, or that is inside
+# one whose charset cannot be used: octets in, UTF-8 octets out.  The order
+# is that of safe_decode_mime in amavisd-new (2.13 through 2.15.0): text that
+# is valid UTF-8 is UTF-8; a whole subject of mostly Cyrillic letters is
+# taken as KOI8-U, which is common without any MIME encoding; anything else
+# is Windows-1252, a superset of ISO-8859-1.  The KOI8 guess is only made
+# when the caller says the text is the entire subject.
+sub maia_raw_header_text($;$) {
+   my ($s, $whole_subject) = @_;
+   return $s  if !defined $s || $s !~ tr/\x00-\x7F//c;  # all ASCII
+   my ($octets, $chars);
+   $octets = $s;
+   $chars = eval { Encode::decode('UTF-8', $octets, Encode::FB_CROAK()) };
+   return $s  if defined $chars;  # valid UTF-8, keep as it is
+   if ($whole_subject && length($s) >= 4 &&
+       $s !~ tr/\x80-\xA2\xA5\xA8-\xAC\xAE-\xB2\xB5\xB8-\xBC\xBE-\xBF//) {
+      # no octets that are not KOI8-U letters
+      my $cyrillic = ($s =~ tr/\xA3\xA4\xA6\xA7\xAD\xB3\xB4\xB6\xB7\xBD\xC0-\xFF//);
+      if ($cyrillic >= length($s)*2/3 && ($s =~ tr/A-Za-z//) <= 5) {
+         $octets = $s;
+         $chars = eval { Encode::decode('KOI8-U', $octets, Encode::FB_CROAK()) };
+         return Encode::encode('UTF-8', $chars)  if defined $chars;
+      }
+   }
+   $octets = $s;
+   $chars = eval { Encode::decode('Windows-1252', $octets) };
+   $chars = eval { Encode::decode('ISO-8859-1', $octets = $s) }
+      if !defined $chars;
+   return defined $chars ? Encode::encode('UTF-8', $chars) : $s;
+}
+
 # Decode MIME-encoded subject text, per RFC 2047
 sub maia_decode_subject($$) {
    my ($original_subject, $document_charset) = @_;
    my $decoded_subject = '';
 
-   foreach my $tokens (decode_mimewords($original_subject)) {
+   my @tokens = decode_mimewords($original_subject);
+   # one piece without a charset: the subject has no encoded words at all
+   my $no_encoded_words = @tokens == 1 && !$tokens[0][1];
+
+   foreach my $tokens (@tokens) {
       my ($s,$c) = @{$tokens};
       if ($c) {
         eval {
@@ -3844,12 +3879,14 @@ sub maia_decode_subject($$) {
         };
         if ($@) {
           if ($@ =~ /Unknown encoding/) {
-            eval {
-              if ( $document_charset eq "") {
-                $document_charset = "iso-8859-1";
-              }
-              from_to($s, $document_charset, 'UTF-8'); #last try - use the same encoding as the document...
-            };
+            # last try - use the same encoding as the document, if it has
+            # one that is known, and otherwise treat it like unencoded text
+            if (defined $document_charset && $document_charset ne '' &&
+                Encode::find_encoding($document_charset)) {
+              eval { from_to($s, $document_charset, 'UTF-8') };
+            } else {
+              $s = maia_raw_header_text($s);
+            }
           } else {
             # This is just not readable, change to something else
             $s = '(undecipherable subject)';
@@ -3857,7 +3894,7 @@ sub maia_decode_subject($$) {
         }
         $decoded_subject .= $s;
       } else {
-         $decoded_subject .= encode('UTF-8', $s);
+         $decoded_subject .= maia_raw_header_text($s, $no_encoded_words);
       }
    }
    
@@ -3900,8 +3937,10 @@ sub maia_store_mail($$$$$@) {
        if (validate($htype, '^Subject$', 'i')) {
           $subject .= $htext;
        }
-       if (validate($htype, '^Content-Type$', 'i') && validate($htext, 'charset="(.+)"')) {
-          $document_charset = validate($htext, 'charset="(.+)"');
+       # the charset parameter, with or without quotes, and no more than that
+       if (validate($htype, '^Content-Type$', 'i') && $document_charset eq "" &&
+           validate($htext, '(?:^|[;\s])charset\s*=\s*"?([^"\s;]+)', 'i')) {
+          $document_charset = validate($htext, '(?:^|[;\s])charset\s*=\s*"?([^"\s;]+)', 'i');
        }
     }
     $subject = maia_decode_subject($subject, $document_charset);
