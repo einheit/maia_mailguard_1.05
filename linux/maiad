@@ -15506,7 +15506,7 @@ sub do_unarj($$) {
   my($part, $tempdir) = @_;
   local($1,$2);
   do_log(4, "Expanding ARJ archive " . $part->base_name);
-  my($decompressor_name) = basename((split(' ',$unrar))[0]);
+  my($decompressor_name) = basename((split(' ',$unarj))[0]);
   snmp_count("OpsDecBy\u${decompressor_name}");
   # options to arj, ignored by unarj
   # provide some password in -g to turn fatal error into 'bad password' error
