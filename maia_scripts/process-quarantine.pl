@@ -242,9 +242,12 @@ if ($emails_to_process > 0) {
                     $emails_to_process, ($emails_to_process == 1 ? '' : 's'), 
                     $num_workers, ($num_workers == 1 ? '' : 's')));
 
-   # Start only as many workers as we need
-   if ($emails_to_process < $num_workers) {
-      $num_workers = $emails_to_process;
+   # Start only as many workers as we need. All rows of one mail item go to
+   # the same worker, so with few items some queues are empty; the ones in
+   # use are always the first.
+   my $queues_in_use = grep { defined $queue[$_] && @{$queue[$_]} } 1 .. $num_workers;
+   if ($queues_in_use < $num_workers) {
+      $num_workers = $queues_in_use;
       output(LOG_INFO, $wid, $prefix, sprintf("Reducing number of workers to %d for efficiency", $num_workers));
    }
 
@@ -714,7 +717,15 @@ EOQ
 			$query .= " OR maia_mail.score <= $autolearn_ham_threshold";
 		}		
 	}
-	$query .= ");";
+	$query .= ")";
+	# All rows of one mail item together, in the order they are to be learned.
+	# The last one learned decides how SpamAssassin keeps the item, so a
+	# confirmation comes after an automatic decision, and a spam confirmation
+	# after a ham one: confirmed spam always wins.
+	$query .= " ORDER BY maia_mail.id, " .
+	          "CASE maia_mail_recipients.type WHEN 'C' THEN 4 WHEN 'G' THEN 3 " .
+	          "WHEN 'S' THEN 2 WHEN 'H' THEN 1 ELSE 0 END, " .
+	          "maia_mail_recipients.recipient_id";
 
 	my $sth = $dbh->prepare($query)
 	   or fatal($wid, "Prepare failed: " . $dbh->errstr);
@@ -724,12 +735,23 @@ EOQ
 	   or fatal($wid, "Execute failed: " . $dbh->errstr);
 	section_time($wid, $timer, 'assemble-queues-db-execute');
 
-	# Assign tasks to workers in an alternating sequence
-	# to distribute the load as evenly as possible.
+	# Assign mail items to workers in an alternating sequence to
+	# distribute the load as evenly as possible. Every row of one mail
+	# item (one per recipient) goes to the same worker. Workers learn at
+	# the same time, and SpamAssassin's check for an already learned
+	# message does not hold between two of them, so the same message
+	# learned by two workers at once was counted twice. A worker handles
+	# its queue in order, one row after another.
 	my $i = 1;
 	my $emails_to_process = 0;
+	my %worker_for_mail = ();
 	while (my @row = $sth->fetchrow_array()) {
 		my $mailid = $row[0];
+		my $worker = $worker_for_mail{$mailid};
+		if (!defined $worker) {
+			$worker = $worker_for_mail{$mailid} = $i;
+			$i++; if ($i > $num_workers) { $i = 1; }
+		}
 		my $recipid = $row[1];
 		my $type = $row[2];
 		my $size = $row[3];
@@ -743,9 +765,8 @@ EOQ
 			         score => $score,                # maia_mail.score
 			         autolearn => $autolearn_status, # maia_mail.autolearn_status
 		};
-	    push (@{$queue[$i]}, $task);
+	    push (@{$queue[$worker]}, $task);
 	    $emails_to_process++;
-		$i++; if ($i > $num_workers) { $i = 1; }
 	}
 	$sth->finish;
 	section_time($wid, $timer, 'master-db-fetch-all');
@@ -1432,16 +1453,27 @@ EOQ
 		   $sth->execute($mailid)
 			   or fatal($wid, "Execute failed: " . $dbh->errstr);
 
+		   my $found = 0;
 		   my $contents = "";
 		   if (my @row = $sth->fetchrow_array()) {
-				$contents = $row[0];
+				$found = 1;
+				$contents = (defined $row[0] ? $row[0] : "");
 		   }
+		   $sth->finish;
 
-	       if (defined $key) {
+	       if ($found && defined $key) {
 		      $contents = decrypt_text($wid, $key, $contents);
 	       }
 
-	       if ($learn && !$report) { # no reporting, so learn all whether confirmed or not
+	       # The item is gone when another recipient's row of it was handled
+	       # just before this one and left no rows that disagree. There is
+	       # nothing to learn: giving SpamAssassin the missing contents would
+	       # have it learn an empty message.
+	       if (!$found) {
+	          output(LOG_DEBUG, $wid, $prefix, sprintf("Skipping email %d (already handled for another recipient)", $mailid));
+	          $skipped++;
+
+	       } elsif ($learn && !$report) { # no reporting, so learn all whether confirmed or not
 
 		      if (do_learn($wid, $timer, $sa, $contents, $isspam)) {
 			     ($isspam ? $learned_spam++ : $learned_ham++);
