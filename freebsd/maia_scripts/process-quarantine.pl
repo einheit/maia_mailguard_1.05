@@ -1057,8 +1057,7 @@ sub do_report($$$$$) {
     if ($dry_run) {
 	
 	   my $prefix = "Worker $wid";
-	   my $text = sprintf("DRY RUN: Pretending to %sreport spam to ",
-	                       ($learn ? 'learn and ' : ''));
+	   my $text = "DRY RUN: Pretending to report spam to ";
 	   output(LOG_DEBUG_WORKER, $wid, $prefix, $text . 'Razor') if !$no_razor;
 	   output(LOG_DEBUG_WORKER, $wid, $prefix, $text . 'Pyzor') if !$no_pyzor;
 	   output(LOG_DEBUG_WORKER, $wid, $prefix, $text . 'DCC') if !$no_dcc;
@@ -1073,9 +1072,10 @@ sub do_report($$$$$) {
        my $mail_obj = prepare_message($wid, $timer, $msg);
 	   fatal($wid, "Failed to prepare message") if (!$mail_obj);
 
-       # Only perform Bayes training if learning is enabled
-       # and the spam was not already correctly auto-learned
-       $sa->{conf}->{bayes_learn_during_report} = ($learn && !$autospam);
+       # Report only. Where the item is to be learned as well, the caller
+       # does that with do_learn, which tells whether Bayes did learn it;
+       # report_as_spam would learn it without saying so.
+       $sa->{conf}->{bayes_learn_during_report} = 0;
        $reported = $sa->report_as_spam($mail_obj, 
                     {
                       dont_report_to_razor => $no_razor,
@@ -1472,10 +1472,21 @@ EOQ
               if ($type eq 'C' || 
                   ($type eq 'S' && defined($autoreport_spam_threshold) && $score >= $autoreport_spam_threshold)) {
 
-		         if (do_report($wid, $timer, $sa, $contents, $autospam)) {
-			        $reported_spam++;
-                    $learned_spam++;
+		         # Learn and report separately, so that each is counted for
+		         # what it did: a report can fail, or find no reporting
+		         # method, after Bayes has learned the message. Spam that
+		         # was already correctly auto-learned is only reported.
+		         my $did_learn = (!$autospam && do_learn($wid, $timer, $sa, $contents, 1));
+		         my $did_report = do_report($wid, $timer, $sa, $contents, $autospam);
+		         $learned_spam++ if $did_learn;
+		         $reported_spam++ if $did_report;
+		         if ($did_learn && $did_report) {
                     output(LOG_DEBUG, $wid, $prefix, sprintf("Learned mail item %d as spam and reported it", $mailid));
+		         } elsif ($did_learn) {
+                    output(LOG_DEBUG, $wid, $prefix, sprintf("Learned mail item %d as spam, but could not report it", $mailid));
+		         } elsif ($did_report) {
+                    output(LOG_DEBUG, $wid, $prefix, sprintf("Reported mail item %d%s", $mailid,
+                                                  ($autospam ? " (already auto-learned as spam)" : "")));
 		         } else {
 	                output(LOG_DEBUG, $wid, $prefix, sprintf("Skipping email %d (SpamAssassin)", $mailid));
 	                $skipped++;
