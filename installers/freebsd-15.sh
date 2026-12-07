@@ -137,7 +137,7 @@ DB_INST=`expr $DBINST`
 # install mysql server if called for -
 if [ $DB_INST -eq 1 ]; then
   echo "creating maia database..."
-  pkg install -y mysql80-server
+  pkg install -y mysql84-server
   echo 'mysql_enable="YES"' >> /etc/rc.conf
   service mysql-server start
   sleep 30
