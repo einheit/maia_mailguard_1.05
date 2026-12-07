@@ -4569,7 +4569,28 @@ sub maia_record_tests($$$$$) {
 	          $test_score = $new_rule->{'score'};
               $sth->execute($test_name, $test_score)
                       or do_log(0, sprintf("Maia: [record_tests] Couldn't execute query: %s", $dbh->errstr));
-              $test_id = $dbh->last_insert_id(undef, undef, "maia_sa_rules", undef);
+              # The new rule's id is read back by its name. With PostgreSQL,
+              # $dbh->last_insert_id() fails here: DBD::Pg looks up the
+              # table's sequence name with a query and passes that name to a
+              # second one, and with the Taint setting maiad connects with,
+              # a value read from the database may not be passed to a query.
+              # The message was then refused for now (451) the first time a
+              # rule Maia had not seen before fired on it.
+              $test_id = 0;
+              $sth2 = $dbh->prepare_cached($select)
+                  or do_log(0, sprintf("Maia: [record_tests] Couldn't prepare query: %s", $dbh->errstr));
+              if ($sth2 && $sth2->execute($test_name)) {
+                  if (@row = $sth2->fetchrow_array()) {
+                      $test_id = validate($row[0], '^([1-9]+[0-9]*)$', 'si');
+                  }
+                  $sth2->finish;
+              } else {
+                  do_log(0, sprintf("Maia: [record_tests] Couldn't execute query: %s", $dbh->errstr));
+              }
+              if (!$test_id) {
+                  do_log(0, sprintf("Maia: [record_tests] Couldn't find the new rule %s after adding it", $test_name));
+                  next;
+              }
               $base_score = $test_score;
               do_log(3, sprintf("Maia: [record_tests] Adding triggered SpamAssassin rule %s (id = %ld, score = %.3f)",
                                  $test_name, $test_id, $test_score));
