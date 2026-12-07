@@ -79,7 +79,8 @@ use POSIX;
 use Net::SMTP;
 use Template;
 use Data::UUID;
-use Encode qw(decode FB_CROAK);
+use Encode qw(decode encode FB_CROAK);
+use MIME::QuotedPrint qw(encode_qp);
 
 # prototypes
 sub fatal($);
@@ -88,6 +89,9 @@ sub get_config_value($$);
 sub phrase_generate();
 sub generate_confirm_token($$);
 sub to_ascii_html($);
+sub ascii_html_body($);
+sub render_digest($);
+sub two_part_message($$);
 sub db_text($);
 
 # name of this script
@@ -358,9 +362,7 @@ while (my @row3 = $users_sth->fetchrow_array()) {
         my($smtp) = Net::SMTP->new($smtp_server, Port => $smtp_port);
         fatal("Couldn't connect to SMTP server") unless $smtp;
 
-        my $output = '';
-        my $template = Template->new({INCLUDE_PATH => $template_dir,
-                    OUTPUT => \$output });
+        my $output;
 
         if ($user_email =~ /^@/) { #domain address, mail to admins instead
             $vars{'recipient'} = "Domain Account <$user_email>";
@@ -372,15 +374,12 @@ while (my @row3 = $users_sth->fetchrow_array()) {
                  output("uid: $uid $admin_row[2]");
                  $vars{'maia_user_id'} = $uid;
                  $vars{'confirm_token'} = generate_confirm_token($dbh, $uid);
-                 $output = '';  # Template appends; each admin gets one digest
-                 $template->process("digest.tpl", \%vars)
-                     || fatal(sprintf("Template process failed: %s", $template->error()));
+                 $output = render_digest(\%vars);  # each admin gets one digest
                  send_message($smtp, $admin, $user_email, $admin_email, $output);
             }
         } else {
             $vars{'confirm_token'} = generate_confirm_token($dbh, $user_id);
-            $template->process("digest.tpl", \%vars)
-                || fatal(sprintf("Template process failed: %s", $template->error()));
+            $output = render_digest(\%vars);
 
             send_message($smtp, $user_email, $user_email, $admin_email, $output);
         }
@@ -416,8 +415,74 @@ sub send_message($$$$$) {
     $smtp->mail($admin_email);
     $smtp->to($recip);
     $smtp->data();
-    $smtp->datasend(to_ascii_html($output));
+    $smtp->datasend($output);
     $smtp->dataend();
+}
+
+# One digest, ready to send. digest.tpl gives the mail headers and the HTML
+# body. If the template directory also has digest-text.tpl, that gives a
+# plain-text body, and the digest is sent with both, as multipart/alternative.
+# Without it the digest is HTML only, as it has always been.
+sub render_digest($) {
+    my ($vars) = @_;
+    my ($html, $text) = ('', '');
+    my $template = Template->new({INCLUDE_PATH => $template_dir});
+    $template->process("digest.tpl", $vars, \$html)
+        || fatal(sprintf("Template process failed: %s", $template->error()));
+    my $text_file = "$template_dir/digest-text.tpl";
+    return to_ascii_html($html) if !-f $text_file || !-r _;
+    # the text template is read as UTF-8, so that it can be written in any language
+    my $text_template = Template->new({INCLUDE_PATH => $template_dir, ENCODING => 'utf8'});
+    $text_template->process("digest-text.tpl", $vars, \$text)
+        || fatal(sprintf("Template process failed: %s", $text_template->error()));
+    return two_part_message($html, $text);
+}
+
+# Puts the plain-text body in front of the HTML one. The headers are those
+# digest.tpl wrote, except that its Content-Type moves to the HTML part and
+# the message itself becomes multipart/alternative. The text part is UTF-8 in
+# quoted-printable; the HTML part is kept 7-bit the same way as before.
+sub two_part_message($$) {
+    my ($html, $text) = @_;
+    my ($head, $body) = split(/\n\n/, $html, 2);
+    return to_ascii_html($html) if !defined $body;
+    my (@headers, $html_type);
+    my $in = '';
+    for my $line (split(/\n/, $head)) {
+        if ($line =~ /^[ \t]/) {  # continues the header line before it
+            if ($in eq 'type') { $html_type .= "\n$line" }
+            elsif ($in eq 'keep') { push(@headers, $line) }
+        } elsif ($line =~ /^Content-Type:[ \t]*(.*)$/i) {
+            $html_type = $1; $in = 'type';
+        } elsif ($line =~ /^(?:Content-Transfer-Encoding|MIME-Version):/i) {
+            $in = 'drop';
+        } else {
+            push(@headers, $line); $in = 'keep';
+        }
+    }
+    $html_type = 'text/html; charset=ISO-8859-1' if !defined $html_type || $html_type eq '';
+    my $boundary = lc(Data::UUID->new->create_hex());
+    $boundary =~ s/^0x//;
+    $boundary = "=_maia_$boundary";
+    $text =~ s/\r\n/\n/g;
+    $text .= "\n" if $text !~ /\n\z/;
+    my $text_part = encode_qp(encode('UTF-8', $text), "\n");
+    $body = ascii_html_body($body);
+    $body .= "\n" if $body !~ /\n\z/;
+    return join("\n", @headers,
+                "MIME-Version: 1.0",
+                "Content-Type: multipart/alternative; boundary=\"$boundary\"",
+                "",
+                "--$boundary",
+                "Content-Type: text/plain; charset=UTF-8",
+                "Content-Transfer-Encoding: quoted-printable",
+                "",
+                $text_part . "--$boundary",
+                "Content-Type: $html_type",
+                "Content-Transfer-Encoding: 7bit",
+                "",
+                $body . "--$boundary--",
+                "");
 }
 
 # Die, printing a time-stamped error message.
@@ -492,8 +557,14 @@ sub to_ascii_html($) {
     my ($message) = @_;
     my ($head, $body) = split(/\n\n/, $message, 2);
     return $message if !defined $body;
+    return $head . "\n\n" . ascii_html_body($body);
+}
+
+# Characters outside ASCII as numeric character references
+sub ascii_html_body($) {
+    my ($body) = @_;
     $body =~ s/([^\x00-\x7f])/sprintf('&#%d;', ord($1))/ge;
-    return "$head\n\n$body";
+    return $body;
 }
 
 # maiad stores subjects as UTF-8, but how they come back depends on the
