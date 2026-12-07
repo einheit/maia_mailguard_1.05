@@ -303,7 +303,12 @@ while (my @row3 = $users_sth->fetchrow_array()) {
                 $token = $received_date = $score = $sender = $subject = $mail_id = "";
                 $token = $1 if $row[0] =~  /^([a-zA-Z0-9]+)$/si; # untaint
                 $received_date = $1 if $row[1] =~ /^(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})(\.\d*)*$/si; # untaint
-                $score = $1 if $row[2] =~ /^(-?\d+\.\d+)$/si; # untaint
+                # MySQL and MariaDB store the score as a float and hand back 12 for
+                # 12.0; PostgreSQL stores NUMERIC(7,3) and hands back 12.000. Accept
+                # both, and show one decimal place whichever database it is.
+                $score = sprintf('%.1f', $1) if defined $row[2]
+                    && $row[2] =~ /^\s*([-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?)\s*$/s; # untaint
+                $score = '0.0' if $score eq '-0.0';
                 $sender = $1 if $row[3] =~ /^(.+\@.+\..+)$/si; # untaint
                 $subject = $1 if $row[4] =~ /^(.*)$/si; # untaint
                 $mail_id = $1 if $row[5] =~ /^(\d+)$/s; #untaint
