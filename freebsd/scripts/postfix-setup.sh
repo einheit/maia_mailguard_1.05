@@ -5,11 +5,12 @@ echo
 cp /usr/local/etc/postfix/main.cf /usr/local/etc/postfix/main.cf-save-$$
 cp /usr/local/etc/postfix/master.cf /usr/local/etc/postfix/master.cf-save-$$
 
-has_pf_cfg=`grep "maia_config" /usr/local/etc/postfix/master.cf | wc -l`
-if [ $has_pf_cfg == '0' ]; then
-    cp -a /usr/local/etc/postfix/master.cf /usr/local/etc/postfix/master.cf-save-$$
-    cat master.cf-append >> /usr/local/etc/postfix/master.cf
-fi
+# master.cf gets its maia entries from the installer, after this script
+
+# Postfix looks local recipients up in the aliases database, which a
+# fresh system does not have yet; without it mail for local addresses is
+# deferred with "Temporary lookup failure"
+[ -f /etc/aliases.db ] || postalias /etc/aliases
 
 postconf -e inet_interfaces=all
 postconf -e content_filter=maia:[127.0.0.1]:10024
