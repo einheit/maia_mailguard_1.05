@@ -3831,20 +3831,81 @@ sub maia_token_generate(){
   return untaint($uuid . $rnd_passwd );  
 }  
 
+# The decoder for a charset name found in mail, or undef if there is none.
+# Mail is often labelled with a narrow charset but written in the wider one
+# that Windows uses under the same name, so these are read with the wider
+# decoder, as web browsers do: Shift_JIS as CP932, EUC-KR as CP949, Big5 as
+# Big5-HKSCS, GB2312 as GBK.  Ordinary text comes out the same either way.
+# Perl has no decoder for GB18030 unless Encode::HanExtra is installed, and
+# does not load that by itself; without it GBK, which GB18030 extends, reads
+# all but the rarer characters (SpamAssassin 4.0 does the same).  x-gbk is
+# another name for GBK.
+{
+my $hanextra_tried;
+my %wider = ('shiftjis' => 'cp932', 'euc-kr' => 'cp949',
+             'big5-eten' => 'big5-hkscs', 'euc-cn' => 'cp936');
+sub maia_find_charset($) {
+   my ($name) = @_;
+   return undef  if !defined $name;
+   $name =~ s/\*.*\z//s;                # RFC 2231 language suffix
+   $name =~ s/^\s+//;  $name =~ s/\s+\z//;
+   return undef  if $name eq '' || $name !~ /^[A-Za-z0-9._:+ -]+\z/;
+   $name = untaint($name);
+   my $enc;
+   if ($name =~ /^GB[ _-]?18030(?:-20\d\d)?\z/i) {
+      if (!$hanextra_tried) {
+         $hanextra_tried = 1;
+         eval { require Encode::HanExtra };
+      }
+      $enc = Encode::find_encoding('gb18030') || Encode::find_encoding('gbk');
+   } elsif ($name =~ /^x-gbk\z/i) {
+      $enc = Encode::find_encoding('gbk');
+   } else {
+      $enc = Encode::find_encoding($name);
+   }
+   if ($enc && exists $wider{lc $enc->name}) {
+      $enc = Encode::find_encoding($wider{lc $enc->name}) || $enc;
+   }
+   return $enc;
+}
+}
+
 # Header text that is not inside an RFC 2047 encoded word, or that is inside
-# one whose charset cannot be used: octets in, UTF-8 octets out.  The order
-# is that of safe_decode_mime in amavisd-new (2.13 through 2.15.0): text that
-# is valid UTF-8 is UTF-8; a whole subject of mostly Cyrillic letters is
-# taken as KOI8-U, which is common without any MIME encoding; anything else
-# is Windows-1252, a superset of ISO-8859-1.  The KOI8 guess is only made
-# when the caller says the text is the entire subject.
-sub maia_raw_header_text($;$) {
-   my ($s, $whole_subject) = @_;
-   return $s  if !defined $s || $s !~ tr/\x00-\x7F//c;  # all ASCII
+# one whose charset cannot be used: octets in, UTF-8 octets out.
+#   1. Text that is valid UTF-8 is UTF-8.
+#   2. Otherwise, if the message declares a charset for its body, other
+#      than UTF-8, US-ASCII, ISO-8859-1 or Windows-1252, and the text is
+#      valid in it, it is in that charset: a sender who puts unencoded
+#      text into a header nearly always writes it as the body is written.
+#   3. Otherwise a whole subject of mostly Cyrillic letters is taken as
+#      KOI8-U, which is common without any MIME encoding.  Only tried when
+#      the caller says the text is the entire subject.
+#   4. Anything else is Windows-1252, a superset of ISO-8859-1.
+# Steps 1, 3 and 4 are those of safe_decode_mime in amavisd-new (2.13
+# through 2.15.0); step 2 is Maia's own.
+sub maia_raw_header_text($;$$) {
+   my ($s, $whole_subject, $document_charset) = @_;
+   return $s  if !defined $s;
    my ($octets, $chars);
-   $octets = $s;
-   $chars = eval { Encode::decode('UTF-8', $octets, Encode::FB_CROAK()) };
-   return $s  if defined $chars;  # valid UTF-8, keep as it is
+   my $doc_enc = maia_find_charset($document_charset);
+   $doc_enc = undef  if $doc_enc && $doc_enc->name =~
+      /^(?:utf-?8(?:-strict)?|ascii|iso-8859-1|cp1252)\z/i;
+   if ($s !~ tr/\x00-\x7F//c) {  # all ASCII
+      # as it is, unless it is one of the 7-bit ISO-2022 encodings
+      return $s  if !$doc_enc || $doc_enc->name !~ /^iso-2022-/i || $s !~ /\e/;
+   } else {
+      $octets = $s;
+      $chars = eval { Encode::decode('UTF-8', $octets, Encode::FB_CROAK()) };
+      return $s  if defined $chars;  # valid UTF-8, keep as it is
+   }
+   if ($doc_enc) {
+      $octets = $s;
+      $chars = eval { $doc_enc->decode($octets, Encode::FB_CROAK()) };
+      # all of it: a character cut short at the end is left over, not an error
+      return Encode::encode('UTF-8', $chars)
+         if defined $chars && $octets eq '';
+   }
+   return $s  if $s !~ tr/\x00-\x7F//c;
    if ($whole_subject && length($s) >= 4 &&
        $s !~ tr/\x80-\xA2\xA5\xA8-\xAC\xAE-\xB2\xB5\xB8-\xBC\xBE-\xBF//) {
       # no octets that are not KOI8-U letters
@@ -3874,27 +3935,22 @@ sub maia_decode_subject($$) {
    foreach my $tokens (@tokens) {
       my ($s,$c) = @{$tokens};
       if ($c) {
-        eval {
-          from_to($s, $c, 'UTF-8');
-        };
-        if ($@) {
-          if ($@ =~ /Unknown encoding/) {
-            # last try - use the same encoding as the document, if it has
-            # one that is known, and otherwise treat it like unencoded text
-            if (defined $document_charset && $document_charset ne '' &&
-                Encode::find_encoding($document_charset)) {
-              eval { from_to($s, $document_charset, 'UTF-8') };
-            } else {
-              $s = maia_raw_header_text($s);
-            }
-          } else {
-            # This is just not readable, change to something else
-            $s = '(undecipherable subject)';
-          }
+        # the word's own charset, else that of the document, and if neither
+        # can be used the bytes are treated like unencoded text
+        my $enc = maia_find_charset($c) || maia_find_charset($document_charset);
+        if ($enc) {
+          my $octets = $s;
+          my $chars = eval { $enc->decode($octets) };
+          # This is just not readable, change to something else
+          $s = defined $chars ? Encode::encode('UTF-8', $chars)
+                              : '(undecipherable subject)';
+        } else {
+          $s = maia_raw_header_text($s);
         }
         $decoded_subject .= $s;
       } else {
-         $decoded_subject .= maia_raw_header_text($s, $no_encoded_words);
+         $decoded_subject .= maia_raw_header_text($s, $no_encoded_words,
+                                                  $document_charset);
       }
    }
    
