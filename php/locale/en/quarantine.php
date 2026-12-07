@@ -135,4 +135,10 @@
     $lang['link_quarantine'] =  "Return to Quarantine Menu";
     $lang['link_welcome']  = "Return to Welcome Page";
 
+    // Shown when a link in a quarantine digest is opened (digest-confirm.tpl).
+    // English in every language file for now: these four await translation.
+    $lang['text_digest_confirm_release'] = "You are about to release this message from the quarantine. It will be delivered.";
+    $lang['text_digest_confirm_report'] = "You are about to report this delivered message as spam.";
+    $lang['text_digest_confirm_all'] = "You are about to confirm that the following were classified correctly. They will be removed from your quarantine and from your list of delivered mail.";
+    $lang['text_digest_nothing'] = "There is nothing to do for this link. The item has already been dealt with, or the link is no longer valid.";
 ?>

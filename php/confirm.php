@@ -110,17 +110,70 @@ if (array_key_exists('token', $_GET)
     require_once "./locale/$display_language/quarantine.php";
     require_once "./locale/$display_language/reportspam.php";
 
-if ($_GET['manage'] == 'true') {
+if (isset($_GET['manage']) && $_GET['manage'] == 'true') {
     header("Location: welcome.php");
     exit;
 }
 
     $cutoff_date = $timestamp;
 
+    // The link in a digest only asks. Nothing is confirmed or removed until
+    // the confirmation form comes back as a POST, and authcheck.php accepts a
+    // POST only with this session's form token. A program that merely opens
+    // the links in a mail therefore changes nothing.
+    if ($_SERVER['REQUEST_METHOD'] != 'POST') {
+        require_once "smarty.php";
+        $kinds = array("report_ham"        => array("'H'",     'text_suspected_ham_items'),
+                       "report_spam"       => array("'S','P'", 'text_suspected_spam_items'),
+                       "report_virus"      => array("'V'",     'text_virus_items'),
+                       "report_attachment" => array("'F'",     'text_banned_file_items'),
+                       "report_header"     => array("'B'",     'text_bad_header_items'));
+        $counts = array();
+        $keep = array();
+        foreach (array('id', 'euid', 'ts', 'token') as $name) {
+            if (isset($_GET[$name])) {
+                $keep[$name] = trim($_GET[$name]);
+            }
+        }
+        foreach ($kinds as $name => $kind) {
+            if (empty($_GET[$name])) {
+                continue;
+            }
+            $keep[$name] = trim($_GET[$name]);
+            $select = "SELECT COUNT(*) AS items " .
+                      "FROM maia_mail, maia_mail_recipients " .
+                      "WHERE maia_mail.id = maia_mail_recipients.mail_id " .
+                      "AND maia_mail.received_date <= ? " .
+                      "AND maia_mail_recipients.type IN (" . $kind[0] . ") " .
+                      "AND maia_mail_recipients.recipient_id = ?";
+            $sth = $dbh->prepare($select);
+            $sth->execute(array($cutoff_date, $euid));
+            $row = $sth->fetch();
+            if ($row && $row["items"] > 0) {
+                $counts[] = array("count" => (int) $row["items"], "label" => $lang[$kind[1]]);
+            }
+        }
+        $smarty->assign('confirm_messages', array());
+        $smarty->assign('confirm_counts', $counts);
+        $smarty->assign('confirm_wblist_label', '');
+        $smarty->assign('confirm_wblist_checked', false);
+        if (count($counts) > 0) {
+            $smarty->assign('confirm_text', $lang['text_digest_confirm_all']);
+            $smarty->assign('confirm_button', $lang['button_confirm']);
+        } else {
+            $smarty->assign('confirm_text', $lang['text_digest_nothing']);
+            $smarty->assign('confirm_button', '');
+        }
+        $smarty->assign('confirm_action',
+            htmlspecialchars("confirm.php" . $msid . http_build_query($keep), ENT_QUOTES, 'UTF-8'));
+        $smarty->display("digest-confirm.tpl");
+        exit;
+    }
+
         $message = "";
 
         // Ham
-if ($_GET["report_ham"]) {
+if (!empty($_GET["report_ham"])) {
     $confirmed = 0;
     $select = "SELECT maia_mail.id " .
               "FROM maia_mail, maia_mail_recipients " .
@@ -142,7 +195,7 @@ if ($_GET["report_ham"]) {
         $message .= sprintf($lang['text_ham_confirmed'], $confirmed) . ".<br>";
     }
 }
-if ($_GET["report_spam"]) {
+if (!empty($_GET["report_spam"])) {
     // Spam
     $confirmed = 0;
     $select = "SELECT maia_mail.id " .
@@ -165,7 +218,7 @@ if ($_GET["report_spam"]) {
         $message .= sprintf($lang['text_spam_confirmed'], $confirmed) . ".<br>";
     }
 }
-if ($_GET["report_virus"]) {
+if (!empty($_GET["report_virus"])) {
     // Viruses
     $deleted = 0;
     $select = "SELECT maia_mail.id " .
@@ -186,7 +239,7 @@ if ($_GET["report_virus"]) {
         $message .= sprintf($lang['text_viruses_deleted'], $deleted) . ".<br>";
     }
 }
-if ($_GET["report_attachment"]) {
+if (!empty($_GET["report_attachment"])) {
     // Banned Attachments
     $deleted = 0;
     $select = "SELECT maia_mail.id " .
@@ -207,7 +260,7 @@ if ($_GET["report_attachment"]) {
         $message .= sprintf($lang['text_attachments_deleted'], $deleted) . ".<br>";
     }
 }
-if ($_GET["report_header"]) {
+if (!empty($_GET["report_header"])) {
     // Invalid Headers
     $deleted = 0;
     $select = "SELECT maia_mail.id " .
