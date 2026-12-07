@@ -5,6 +5,27 @@
 
 DBG=0
 
+# Unattended install: with MAIA_INSTALL_UNATTENDED=1 in the environment and
+# the parameters in installer.tmpl, nothing is asked, and a step that needs
+# attention stops the install instead of waiting for Enter
+# (see docs/freebsd-unattended-install.txt).
+UNATTENDED=${MAIA_INSTALL_UNATTENDED:-0}
+
+# wait for Enter, unless the install is unattended
+pause() {
+  [ "$UNATTENDED" = "1" ] || read junk
+}
+
+# a step failed: someone at the terminal can look into it and press Enter
+# to go on; an unattended install stops here
+needs_attention() {
+  if [ "$UNATTENDED" = "1" ]; then
+    echo "unattended install: stopping here" >&2
+    exit 1
+  fi
+  read junk
+}
+
 echo
 echo "This install script is for FreeBSD 15 and a mysql DB"
 echo "if using postgresql or other DB, you'll need to manually"
@@ -18,7 +39,7 @@ PATH=`pwd`/${OS}/scripts:$PATH
 export PATH
 
 # get the info, write params to a file
-get-info.sh
+get-info.sh || exit 1
 
 echo "If there are no errors, this script will run to completion."
 echo
@@ -28,7 +49,7 @@ echo
 echo "Feel free to take a break!"
 echo
 echo "proceed? "
-read junk
+pause
 
 # install stage 1 packages
 pkg update
@@ -44,7 +65,7 @@ fi
 
 process-changes.sh
 
-if [ $DBG != "0" ]l; then
+if [ $DBG != "0" ]; then
   echo "checkpoint 1"
   read junk
 fi
@@ -125,13 +146,13 @@ if [ $DB_INST -eq 1 ]; then
   status=$?
   if [ $status -ne 0 ]; then
     echo "*** problem granting maia privileges - db needs attention ***"
-    read
+    needs_attention
   fi
   mysql maia < files/maia-mysql-freebsd.sql
   status=$?
   if [ $status -ne 0 ]; then
     echo "*** problem importing maia schema - db needs attention ***"
-    read
+    needs_attention
   fi
 fi
 
