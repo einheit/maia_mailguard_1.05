@@ -141,6 +141,17 @@ echo "stage 1 install complete"
 #
 
 cp files/*.cf /usr/local/etc/mail/spamassassin/
+
+# FreeBSD's spamassassin package comes without rules. Until sa-update has
+# fetched them SpamAssassin scores every message 0, and no spam is found.
+echo "fetching the SpamAssassin rules..."
+sa-update
+status=$?
+if [ $status -gt 1 ]; then
+  echo "*** sa-update failed (status $status): SpamAssassin has no rules ***"
+  echo "*** run sa-update once the problem is solved, then restart maiad ***"
+fi
+
 /usr/local/share/maia-mailguard/scripts/load-sa-rules.pl
 
 #
