@@ -453,12 +453,17 @@ $banned_filename_re = new_RE(
 #   * A list of regular expression patterns matched against file(1) types
 #   * Special pattern 'MAIL' always submits the raw mail contents in
 #       addition to the decoded parts, at the cost of additional resources.
+#       Enabled by default: the virus scanner then sees the message as it
+#       will be delivered, also where it would be decoded differently by
+#       maiad than by the recipient's mail program. Scanners which unpack
+#       mail themselves, like ClamAV, check it a second time their own way.
+#       Comment it out only if the extra scanning load is a problem.
 #   * Special pattern 'MAIL-UNDECIPHERABLE' only submits the raw contents
 #       when one or more attachments cannot be unpacked (e.g. encrypted
 #       attachments, password-protected archives, etc.).
 
 @keep_decoded_original_maps = (new_RE(
-# qr'^MAIL$',                # always scan the raw mail
+  qr'^MAIL$',                # always scan the raw mail (recommended)
   qr'^MAIL-UNDECIPHERABLE$', # only if it contains undecipherables
   qr'^(ASCII(?! cpio)|text|uuencoded|xxencoded|binhex)'i,
 ));
