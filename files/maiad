@@ -14846,7 +14846,18 @@ sub determine_file_types($$) {
                   @part_list - $index);
     }
     my($err); $proc_fh->close or $err = $!;
-    $?==0 or die ("'file' utility ($file) failed, ".exit_status_str($?,$err));
+    # An exit status 1 with a result for every file is reported, but is not
+    # fatal: file(1) uses it when it has trouble with one of the files, and
+    # such a file then just goes without a type. Mail would otherwise be
+    # deferred for as long as it is retried.
+    if ($? == 0) {
+      # ok
+    } elsif (retcode($?) == 1) {
+      do_log(-1, "NOTICE: 'file' utility ($file) reported a problem, ".
+                 "carrying on: ".exit_status_str($?,$err));
+    } else {
+      die ("'file' utility ($file) failed, ".exit_status_str($?,$err));
+    }
     section_time(sprintf('get-file-type%d', scalar(@part_list)));
   }
 }
