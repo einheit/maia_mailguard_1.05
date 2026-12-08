@@ -77,9 +77,7 @@
     require_once "core.php";
     require_once "mailtools.php";
     require_once "smtp.php";
-    if (extension_loaded('mcrypt')) {
-	include_once "encrypt.php";
-    }
+    include_once "encrypt.php";
 
     if (! isset($maia_sql_connect_options)) {
 	$maia_sql_connect_options = array();

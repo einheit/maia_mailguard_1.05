@@ -74,22 +74,94 @@
      *
      */
 
-    // require_once "phpseclib/mcrypt_compat/mcrypt.php";
+    /*
+     * Mail that maiad stores encrypted ($key_file in maiad.conf) is
+     * "RandomIV", an 8-byte IV, then the message encrypted with Blowfish in
+     * CBC mode under the 56-byte key, padded with NUL bytes. It is decrypted
+     * here with mcrypt_decrypt(): the mcrypt extension's, or, where PHP has
+     * no mcrypt extension, the replacement phpseclib's mcrypt_compat
+     * provides (supply-mcrypt.sh puts it on PHP's include path).
+     *
+     * This file loads without either. Stored mail that is not encrypted
+     * never needs them.
+     */
 
-    $algorithm = MCRYPT_BLOWFISH;    // Blowfish
-    $block_mode = MCRYPT_MODE_CBC;   // Chained-Block Checksum
+
+    /*
+     * maia_phpseclib_autoload(): Loads phpseclib's classes from PHP's include
+     *                            path, for mcrypt_compat.
+     */
+function maia_phpseclib_autoload($class)
+{
+    if (strncmp($class, 'phpseclib3\\', 11) != 0) {
+        return;
+    }
+    $file = stream_resolve_include_path(str_replace('\\', '/', $class) . '.php');
+    if ($file !== false) {
+        require_once $file;
+    }
+}
+
+
+    /*
+     * mail_decryption_available(): Returns true if this PHP can decrypt
+     *                              stored mail: it has the mcrypt
+     *                              extension, or phpseclib's replacement
+     *                              for it is on the include path (then
+     *                              loaded here).
+     */
+function mail_decryption_available()
+{
+    static $available = null;
+
+    if ($available === null) {
+        if (!function_exists('mcrypt_decrypt')
+            && stream_resolve_include_path("phpseclib/mcrypt_compat/mcrypt.php") !== false) {
+            spl_autoload_register('maia_phpseclib_autoload');
+            include_once "phpseclib/mcrypt_compat/mcrypt.php";
+        }
+        $available = function_exists('mcrypt_decrypt');
+    }
+
+    return $available;
+}
+
+
+    /*
+     * mail_decryption_method(): Says how stored mail is decrypted, for the
+     *                           configuration test: "mcrypt extension",
+     *                           "phpseclib mcrypt_compat" or "" (it can't).
+     */
+function mail_decryption_method()
+{
+    if (extension_loaded('mcrypt')) {
+        return "mcrypt extension";
+    }
+    return mail_decryption_available() ? "phpseclib mcrypt_compat" : "";
+}
 
 
     /*
      * get_encryption_key(): Reads the encryption key from a file
-     *                       specified in maia_config.key_file.
+     *                       specified in maia_config.key_file. The key is
+     *                       56 bytes, as generate-key.pl makes it; one line
+     *                       ending after it is allowed, as maiad allows it.
+     *                       Returns false if there is no such key.
      */
 function get_encryption_key()
 {
     $key_file = get_config_value("key_file");
-    $fh = fopen($key_file, "r") or die("Can't open key file " . $key_file);
-    $key = fread($fh, filesize($key_file));
-    fclose($fh);
+    if (empty($key_file) || !is_readable($key_file)) {
+        return false;
+    }
+    $key = file_get_contents($key_file, false, null, 0, 64);
+    if ($key === false) {
+        return false;
+    }
+    $key = preg_replace("/\r?\n\\z/", "", $key);
+    if (strlen($key) != 56 || strpos($key, chr(0)) !== false) {
+        return false;
+    }
 
     return $key;
 }
@@ -101,54 +173,85 @@ function get_encryption_key()
      */
 function text_is_encrypted($text)
 {
-    return (preg_match("/^RandomIV/", $text));
+    return (strncmp($text, "RandomIV", 8) == 0);
 }
 
 
     /*
      * get_initialization_vector(): Gets the initialization vector from the
-     *                              header of the encrypted string.
+     *                              header of the encrypted string: the 8
+     *                              bytes (Blowfish's block size) after
+     *                              "RandomIV".
      */
 function get_initialization_vector($ciphertext)
 {
-    global $algorithm;
-    global $block_mode;
+    $iv_size = 8;
 
-    $iv_size = mcrypt_get_iv_size($algorithm, $block_mode);
-    if (preg_match("/^RandomIV(.{" . $iv_size . "})/", $ciphertext, $match)) {
-        $iv = $match[1];
-    } else {
-        $iv = substr($ciphertext, strlen("RandomIV"), $iv_size);
-    }
-
-    return array($iv, $iv_size);
+    return array(substr($ciphertext, strlen("RandomIV"), $iv_size), $iv_size);
 }
 
 
     /*
      * decrypt_text(): Decrypts an encrypted string, using the
-     *                 supplied key.
+     *                 specified key. Returns false if it can't: no mcrypt,
+     *                 or the text is not a whole number of blocks.
      */
 function decrypt_text($key, $ciphertext)
 {
-    global $algorithm;
-    global $block_mode;
-
-    if (text_is_encrypted($ciphertext)) {
-
-        list($iv, $iv_size) = get_initialization_vector($ciphertext);
-        $ciphertext = substr($ciphertext, strlen("RandomIV") + $iv_size);
-        $plaintext = mcrypt_decrypt($algorithm, $key, $ciphertext, $block_mode, $iv);
-        if (($len = strpos($plaintext, chr(0))) !== false) {
-            $plaintext = substr($plaintext, 0, $len);
-        }
-        return $plaintext;
-
-    } else {
-
+    if (!text_is_encrypted($ciphertext)) {
         return $ciphertext;
-
     }
+    if (!mail_decryption_available()) {
+        return false;
+    }
+    list($iv, $iv_size) = get_initialization_vector($ciphertext);
+    $ciphertext = substr($ciphertext, strlen("RandomIV") + $iv_size);
+    if ($ciphertext === false || strlen($iv) != $iv_size || strlen($ciphertext) % 8 != 0) {
+        return false;
+    }
+    if ($ciphertext === "") {
+        return "";
+    }
+    $plaintext = mcrypt_decrypt("blowfish", $key, $ciphertext, "cbc", $iv);
+    if ($plaintext === false) {
+        return false;
+    }
+    if (($len = strpos($plaintext, chr(0))) !== false) {
+        $plaintext = substr($plaintext, 0, $len);
+    }
+
+    return $plaintext;
 }
 
+
+    /*
+     * decrypt_stored_mail(): Returns stored mail as it was received:
+     *                        decrypted if it is encrypted, as it is if not.
+     *                        Returns false, and logs why, if it is
+     *                        encrypted and can't be decrypted here.
+     */
+function decrypt_stored_mail($contents)
+{
+    global $logger;
+
+    if (!text_is_encrypted($contents)) {
+        return $contents;
+    }
+    $why = "";
+    if (!mail_decryption_available()) {
+        $why = "PHP has neither the mcrypt extension nor phpseclib's mcrypt_compat";
+    } elseif (($key = get_encryption_key()) === false) {
+        $why = "the key file set in the system settings is missing, unreadable or not a 56-byte key";
+    } elseif (($contents = decrypt_text($key, $contents)) === false) {
+        $why = "the stored text is damaged";
+    }
+    if ($why != "") {
+        if (isset($logger)) {
+            $logger->err("Cannot decrypt stored mail: " . $why);
+        }
+        return false;
+    }
+
+    return $contents;
+}
 ?>

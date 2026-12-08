@@ -216,7 +216,7 @@ function resend_message($user_id, $mail_ids)
      */
 function rescue_item($user_id, $mail_id, $resend=false)
 {
-    global $dbh, $logger;
+    global $dbh, $logger, $lang;
 
     $sth = $dbh->prepare(
         "SELECT sender_email, contents, " .
@@ -230,14 +230,14 @@ function rescue_item($user_id, $mail_id, $resend=false)
 
     if ($row = $sth->fetch()) {
         $sender_email = $row["sender_email"];
-        $body = $row["contents"];
+        $body = decrypt_stored_mail($row["contents"]);
         $type = $row["type"];
 
-        if (extension_loaded('mcrypt')) {
-            if (text_is_encrypted($body)) {
-                $key = get_encryption_key();
-                $body = decrypt_text($key, $body);
-            }
+        // Never send the encrypted text on: the item stays where it is.
+        if ($body === false) {
+            $smtp_result = $lang['text_rescue_error'] . "(CannotDecrypt)";
+            $logger->info($smtp_result);
+            return $smtp_result;
         }
 
         if (is_a_domain_default_user($user_id)) {

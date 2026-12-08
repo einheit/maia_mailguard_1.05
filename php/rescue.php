@@ -106,12 +106,7 @@ if (array_key_exists('token', $_GET)
     require_once "authcheck.php";
     require_once "smtp.php";
     require_once "mailtools.php";
-    // encrypt.php needs the mcrypt extension as soon as it is loaded; without
-    // the extension stored mail is not encrypted and there is nothing to
-    // decrypt (maia_db.php and view.php make the same check)
-    if (extension_loaded('mcrypt')) {
-        require_once "encrypt.php";
-    }
+    require_once "encrypt.php";
     $display_language = get_display_language($euid);
     require_once "./locale/$display_language/smtp.php";
     require_once "./locale/$display_language/db.php";

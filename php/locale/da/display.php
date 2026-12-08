@@ -279,4 +279,10 @@
                                       "bad_header"     => "Procentdel af alle modtaget emails",
                                       "blokerede_fil"    => "Procentdel af alle modtaget emails",
                                       "for store"      => "Procentdel af alle modtaget emails");
+
+    // Shown in place of a message that maiad stored encrypted ($key_file) when
+    // the web interface cannot decrypt it
+    $lang['text_cannot_decrypt'] = "This message is stored encrypted and cannot be decrypted here. " .
+                                   "The administrator can check the encryption key file in the system settings " .
+                                   "and PHP's mcrypt support on the configuration test page.";
     ?>

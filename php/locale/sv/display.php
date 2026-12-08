@@ -277,4 +277,10 @@
                                       "bad_header"     => "Som procent av totala antalet mottagna mejl",
                                       "banned_file"    => "Som procent av totala antalet mottagna mejl",
                                       "oversized"      => "Som procent av totala antalet mottagna mejl");
+
+    // Shown in place of a message that maiad stored encrypted ($key_file) when
+    // the web interface cannot decrypt it
+    $lang['text_cannot_decrypt'] = "This message is stored encrypted and cannot be decrypted here. " .
+                                   "The administrator can check the encryption key file in the system settings " .
+                                   "and PHP's mcrypt support on the configuration test page.";
     ?>

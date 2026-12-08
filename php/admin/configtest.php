@@ -638,13 +638,21 @@ if (!function_exists("gd_info")) {
 }
     print_row("gd graphics library", $result, $status);
 
-    // mcrypt check
-    if (extension_loaded('mcrypt')) {
-        $result = "mcrypt version " . phpversion('mcrypt');
+    // mcrypt check: it decrypts mail that maiad stored encrypted, so it is
+    // only needed with an encryption key file ($key_file); the mcrypt
+    // extension or phpseclib's mcrypt_compat does it (see encrypt.php)
+    include_once "../encrypt.php";
+    $method = mail_decryption_method();
+    if ($method == "mcrypt extension") {
+        $result = "mcrypt extension version " . phpversion('mcrypt');
+        $status = OK;
+    } elseif ($method != "") {
+        $result = "phpseclib's mcrypt_compat (no mcrypt extension)";
         $status = OK;
     } else {
-        $result = "mcrypt support missing.";
-        $status = ERROR;
+        $result = "Neither the mcrypt extension nor phpseclib's mcrypt_compat was found. " .
+                  "They are only needed to read mail stored encrypted, with an encryption key file.";
+        $status = WARN;
     }
 
     print_row("mcrypt", $result, $status);
