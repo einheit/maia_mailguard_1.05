@@ -80,9 +80,7 @@
     require_once "maia_db.php";
     require_once "mime.php";
     require_once "Mail/mimeDecode.php";  // PEAR::Mail::mimeDecode.php
-if (extension_loaded('mcrypt')) {
-    include_once "encrypt.php";
-}
+include_once "encrypt.php";
     $display_language = get_display_language($euid);
     require_once "./locale/$display_language/display.php";
     require_once "./locale/$display_language/db.php";
@@ -200,16 +198,11 @@ $sth = $dbh->prepare(
 );
    $res = $sth->execute(array($id, $euid));
 
-if ($row = $sth->fetch()) {
-    $contents = $row["contents"];
+$row = $sth->fetch();
+// as received: decrypted if maiad stored it encrypted; false if that can't be done here
+$contents = ($row ? decrypt_stored_mail($row["contents"]) : false);
+if ($row && $contents !== false) {
     $sender_email = $row['sender_email'];
-
-    if (extension_loaded('mcrypt')) {
-        if (text_is_encrypted($contents)) {
-            $key = get_encryption_key();
-            $contents = decrypt_text($key, $contents);
-        }
-    }
 
     $smarty->assign("spamreport_rows", display_spam_report($id));
 
@@ -249,6 +242,8 @@ if ($row = $sth->fetch()) {
 
     }
     $smarty->assign("error", "");
+} elseif ($row) {
+       $smarty->assign("error", $lang['text_cannot_decrypt']);
 } else {
        $smarty->assign("error", "error");
 }

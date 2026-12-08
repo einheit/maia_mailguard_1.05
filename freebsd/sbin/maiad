@@ -955,8 +955,17 @@ sub read_config(@) {
   if (defined $key_file) {
     my $fh = new IO::File;
     if ($fh->open("<" . $key_file)) {
-      sysread($fh, $encryption_key, 56);
+      # The key is 56 bytes, the Blowfish key size, as generate-key.pl makes
+      # it; one line ending after it is allowed. Anything else is refused
+      # here, instead of every message failing to be stored later.
+      my $raw = '';
+      sysread($fh, $raw, 64);
       $fh->close;
+      ($encryption_key) = ($raw =~ /\A([^\0]{56})(?:\r?\n)?\z/s);
+      defined $encryption_key
+        or die "Encryption key file $key_file must hold a 56-byte key without NUL bytes, " .
+               "as generate-key.pl makes it, and at most a line ending after it (it holds " .
+               length($raw) . (length($raw) >= 64 ? " or more" : "") . " bytes)\n";
     } else {
 	  die "Encyption key not found or unreadable: $key_file \nIf you don't need encryption in the database, comment out \$key_file in maiad.conf\n$!";
     }
@@ -3044,22 +3053,43 @@ sub maia_read_system_config($) {
 
 
 # Encrypt a text string using a specified key (not exported).
+#
+# The format is the one Crypt::CBC 1.x and 2.x wrote with the options Maia
+# gave it, and the one process-quarantine.pl and the web interface read:
+# "RandomIV", an 8-byte random IV, then the text encrypted with Blowfish in
+# CBC mode under the 56-byte key itself, padded with NUL bytes to a whole
+# number of 8-byte blocks. Crypt::CBC 3.x refuses those options
+# ("'regenerate_key' is not a recognized argument") and none of its own
+# option sets writes this format, so the chaining is done here, over
+# Crypt::Blowfish. Mail stored before stays readable.
 sub maia_encrypt_text($$) {
     my ($key, $plaintext) = @_;
-    my ($cipher);
 
-    require Crypt::CBC;
+    require Crypt::Blowfish;
 
     $key = validate($key, '^([^\0]{56})$', 'si');
-    $cipher = Crypt::CBC->new( {'key' => $key,
-                                'cipher' => 'Blowfish',
-                                'regenerate_key' => 0,
-                                'padding' => 'null',
-                                'prepend_iv' => 1,
-				'header' => 'randomiv'
-                              } );
+    defined $key or die "Maia: [encrypt_text] the encryption key is not 56 bytes\n";
 
-    return $cipher->encrypt($plaintext);
+    my $iv = '';
+    my $fh = IO::File->new('/dev/urandom', 'r')
+        or die "Maia: [encrypt_text] cannot open /dev/urandom: $!\n";
+    binmode($fh);
+    while (length($iv) < 8) {
+        my $got = sysread($fh, $iv, 8 - length($iv), length($iv));
+        die "Maia: [encrypt_text] cannot read /dev/urandom: " .
+            (defined $got ? "end of file" : $!) . "\n" if !$got;
+    }
+    $fh->close;
+
+    my $cipher = Crypt::Blowfish->new($key);
+    $plaintext .= "\0" x ((8 - length($plaintext) % 8) % 8);
+    my ($block, $ciphertext) = ($iv, '');
+    for (my $i = 0; $i < length($plaintext); $i += 8) {
+        $block = $cipher->encrypt(substr($plaintext, $i, 8) ^ $block);
+        $ciphertext .= $block;
+    }
+
+    return "RandomIV" . $iv . $ciphertext;
 }
 
 

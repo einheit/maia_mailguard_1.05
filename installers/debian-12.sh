@@ -234,6 +234,9 @@ apt install -y php-bcmath
 apt install -y php-gd
 apt install -y php-xml
 apt install -y php-pear
+# mcrypt: the web interface decrypts quarantined mail that maiad stored
+# encrypted ($key_file) with it
+apt install -y php-mcrypt
 
 apt install -y smarty3
 ln -s /usr/share/php/smarty3/ /usr/share/php/Smarty
@@ -287,7 +290,6 @@ apachectl restart
 # fix up Mail_mimeDecode
 echo "fixing up Mail_mimedecode"
 fixup-Mail_mimeDecode.sh
-supply-mcrypt.sh
 
 echo "stage 2 complete"
 

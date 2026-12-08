@@ -287,6 +287,9 @@ apachectl restart
 # fix up Mail_mimeDecode
 echo "fixing up Mail_mimedecode"
 fixup-Mail_mimeDecode.sh
+# Debian 11 has no php-mcrypt package: phpseclib's replacement for it lets
+# the web interface decrypt mail that maiad stored encrypted ($key_file)
+supply-mcrypt.sh
 
 echo "stage 2 complete"
 

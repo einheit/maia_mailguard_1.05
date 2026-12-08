@@ -72,7 +72,7 @@ fi
 
 pkg install -y p5-Template-Toolkit p5-Archive-Zip \
   p5-BerkeleyDB p5-Convert-TNEF p5-Convert-UUlib \
-  p5-Crypt-OpenSSL-RSA p5-DBI p5-DBD-mysql p5-DBD-Pg \
+  p5-Crypt-Blowfish p5-Crypt-OpenSSL-RSA p5-DBI p5-DBD-mysql p5-DBD-Pg \
   p5-Data-Dumper-Concise p5-Data-UUID p5-DateTime \
   p5-Digest-SHA1 p5-GeoIP2 p5-IO-Multiplex \
   p5-IO-Socket-INET6 p5-IO-Socket-SSL p5-IP-Country \
