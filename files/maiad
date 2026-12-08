@@ -14998,6 +14998,25 @@ sub decompose_part($$) {
     $sts = 2;
   }
   if ($sts == 1) {
+    # An unpacker which reports success but leaves nothing to look at has
+    # not unpacked anything, whatever it says: it may not understand the
+    # archive, or the listing of the program it runs. Keep the original
+    # then, so that a virus scanner still gets to see it. Only parts which
+    # hold a file with contents count; a part made just to carry the name
+    # of a member which could not be extracted does not.
+    my($ch_ref) = $part->children;
+    my($extracted) = 0;
+    for my $child (!$ch_ref ? () : @$ch_ref) {
+      my($fname) = $child->full_name;
+      if (defined $fname && -s $fname) { $extracted = 1; last }
+    }
+    if (!$extracted) {
+      do_log(1,sprintf("decompose_part: nothing was extracted from %s (%s), ".
+                       "retaining it", $part->base_name, $part->type_long));
+      $sts = 2;
+    }
+  }
+  if ($sts == 1) {
     ll(5) && do_log(5, "decompose_part: deleting ".$part->full_name);
     unlink($part->full_name)
       or die sprintf("Can't unlink %s: %s", $part->full_name, $!);
