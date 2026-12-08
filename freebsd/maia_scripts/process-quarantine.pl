@@ -845,10 +845,19 @@ sub get_encryption_key($$) {
 
     $key_file = $1 if $key_file =~ /^(.+)$/si; # untaint
 
-    # Key file exists, read key from file
+    # Key file exists, read key from file. The key is 56 bytes, the Blowfish
+    # key size, as generate-key.pl makes it; one line ending after it is
+    # allowed, as maiad allows it.
     if ($fh->open("<" . $key_file)) {
-        sysread($fh, $key, 56);
+        my $raw = '';
+        sysread($fh, $raw, 64);
         $fh->close;
+        ($key) = ($raw =~ /\A([^\0]{56})(?:\r?\n)?\z/s);
+        defined $key
+            or fatal($wid, sprintf("Encryption key file %s must hold a 56-byte key without NUL bytes, " .
+                                   "as generate-key.pl makes it, and at most a line ending after it " .
+                                   "(it holds %d%s bytes)",
+                                   $key_file, length($raw), (length($raw) >= 64 ? " or more" : "")));
         return $key;
     } else {
         fatal($wid, sprintf("Can't open encryption key file %s", $key_file));
@@ -864,30 +873,44 @@ sub text_is_encrypted($$) {
 }
 
 
+# Decrypts mail that maiad stored encrypted (see maia_encrypt_text there):
+# "RandomIV", an 8-byte IV, then Blowfish in CBC mode under the 56-byte key,
+# padded with NUL bytes. Crypt::CBC 3.x no longer accepts the options Maia
+# gave it for this, so the chaining is done here, over Crypt::Blowfish.
+# Returns undef if the stored text is not a whole number of blocks.
 sub decrypt_text($$$) {
 	my ($wid, $key, $ciphertext) = @_;
-    my ($cipher);
 
     my $prefix = "Worker $wid";
 
-    require Crypt::CBC;
-
-    $key = $1 if $key =~ /^([^\0]{56})$/si; # untaint
-    if (text_is_encrypted($wid, $ciphertext)) {
-        $cipher = Crypt::CBC->new( {'key' => $key,
-                                    'cipher' => 'Blowfish',
-                                    'regenerate_key' => 0,
-                                    'padding' => 'null',
-                                    'prepend_iv' => 1,
-                                    'header' => 'randomiv'
-                                 } );
-
-        output(LOG_DEBUG_EMAIL, $wid, $prefix, "Email is encrypted.");
-        return $cipher->decrypt($ciphertext);
-    } else {
+    if (!text_is_encrypted($wid, $ciphertext)) {
         output(LOG_DEBUG_EMAIL, $wid, $prefix, "Email is not encrypted.");
         return $ciphertext;
     }
+    output(LOG_DEBUG_EMAIL, $wid, $prefix, "Email is encrypted.");
+
+    require Crypt::Blowfish;
+
+    $key = $1 if $key =~ /^([^\0]{56})$/si; # untaint
+    my $length = length($ciphertext) - 16;
+    if ($length < 0 || $length % 8) {
+        output(LOG_ERROR, $wid, $prefix,
+               sprintf("Encrypted email is damaged: %d bytes after its header, not a whole number of blocks",
+                       $length));
+        return undef;
+    }
+
+    my $cipher = Crypt::Blowfish->new($key);
+    my $block = substr($ciphertext, 8, 8);
+    my $plaintext = '';
+    for (my $i = 16; $i < length($ciphertext); $i += 8) {
+        my $next = substr($ciphertext, $i, 8);
+        $plaintext .= $cipher->decrypt($next) ^ $block;
+        $block = $next;
+    }
+    $plaintext =~ s/\0+\z//;
+
+    return $plaintext;
 }
 
 
@@ -1461,8 +1484,10 @@ EOQ
 		   }
 		   $sth->finish;
 
+	       my $unreadable = 0;
 	       if ($found && defined $key) {
 		      $contents = decrypt_text($wid, $key, $contents);
+		      $unreadable = !defined($contents);
 	       }
 
 	       # The item is gone when another recipient's row of it was handled
@@ -1471,6 +1496,10 @@ EOQ
 	       # have it learn an empty message.
 	       if (!$found) {
 	          output(LOG_DEBUG, $wid, $prefix, sprintf("Skipping email %d (already handled for another recipient)", $mailid));
+	          $skipped++;
+
+	       } elsif ($unreadable) {
+	          output(LOG_WARN, $wid, $prefix, sprintf("Skipping email %d (stored encrypted, could not be decrypted)", $mailid));
 	          $skipped++;
 
 	       } elsif ($learn && !$report) { # no reporting, so learn all whether confirmed or not
