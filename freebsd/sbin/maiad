@@ -255,6 +255,7 @@ BEGIN {
       $daemon_user $daemon_group $daemon_chroot_dir $path
       $DEBUG $DO_SYSLOG $SYSLOG_LEVEL $LOGFILE
       $max_servers $max_requests $child_timeout
+      $allow_preserving_evidence
       %current_policy_bank %policy_bank %interface_policy
       $inet_socket_port $inet_socket_bind
       $insert_received_line $relayhost_is_client $smtpd_recipient_limit
@@ -429,6 +430,15 @@ $max_servers  = 2;   # number of pre-forked children
 $max_requests = 10;  # retire a child after that many accepts
 
 $child_timeout = 8*60; # abort child if it does not complete each task in n sec
+
+# When processing of a message fails, its temporary directory (with a copy
+# of the message) can be kept for inspection instead of being removed.
+# This is off unless the setting is true: the kept directories are never
+# removed by maiad, so on an unattended system they only pile up. Evidence
+# kept because of @debug_sender_maps is not affected by the setting.
+# (The setting is $allow_preserving_evidence of amavisd-new 2.7.0, where
+# it defaults to true.)
+$allow_preserving_evidence = 0;
 
 # Can file be truncated?
 # Set to 1 if 'truncate' works (it is XPG4-UNIX standard feature,
@@ -9003,7 +9013,8 @@ sub process_request {
     my($msg) = $timed_out ? "Child task exceeded $child_timeout seconds, abort"
                           : "TROUBLE in process_request: $@";
     do_log(-2, $msg);
-    $smtp_in_obj->preserve_evidence(1)  if $smtp_in_obj && !$timed_out;
+    $smtp_in_obj->preserve_evidence(1)
+      if $smtp_in_obj && !$timed_out && $allow_preserving_evidence;
     # kills a child, hopefully preserving tempdir; does not kill parent
     do_log(-1, "Requesting process rundown after fatal error");
     $self->done(1);
@@ -10192,6 +10203,8 @@ sub check_mail($$$$) {
     maia_cleanup($dbh, $mail_id);
   }
   maia_disconnect($dbh);
+  # evidence is preserved in case of trouble only if that is allowed
+  $preserve_evidence = 0  if $preserve_evidence && !$allow_preserving_evidence;
 # if ($hold ne '') {
 #   do_log(-1, "NOTICE: Evidence is to be preserved: $hold");
 #   $preserve_evidence = 1;

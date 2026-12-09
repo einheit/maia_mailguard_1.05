@@ -37,6 +37,18 @@ $daemon_group = 'maia';
 $MYHOME = '/var/lib/maia';
 $TEMPBASE = "$MYHOME/tmp";
 
+
+# Keeping evidence when processing fails ($allow_preserving_evidence)
+#   * When maiad fails to process a message, it answers with a temporary
+#       failure and the mail server keeps the message and tries again.
+#   * Set to 0 (the default) to have the message's temporary directory
+#       under $TEMPBASE removed, as after any other message.
+#   * Set to 1 to keep that directory for inspection. maiad never removes
+#       kept directories by itself, so they need cleaning up by hand.
+#   * Evidence kept because of @debug_sender_maps is not affected.
+
+$allow_preserving_evidence = 0;
+
 ###########################################################################
 #                                                                         #
 #   CHROOT: Should we run in an chroot environment?                       #
