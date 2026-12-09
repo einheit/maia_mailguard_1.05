@@ -232,7 +232,22 @@
     //
     // IMAP support is provided by the Net_IMAP PEAR module
     // http://pear.php.net/package/Net_IMAP
-    // If you need ssl support, set the port to 993 and add "ssl://" to the hostname
+    // PHP 8 needs Net_IMAP 1.1.4 or later ("pear upgrade Net_IMAP"); older
+    // releases can not connect, and every IMAP login fails.
+    //
+    // Recommended for a mail server that is not on this host: IMAP over
+    // SSL/TLS. Set the port to 993 and add "ssl://" to the hostname:
+    //   $auth_imap_host = "ssl://mail.example.com";
+    //   $auth_imap_port = 993;
+    // The connection is then encrypted before anything is sent.
+    //
+    // On port 143 without "ssl://" the connection is encrypted (STARTTLS)
+    // only if the server offers it. If it does not, the password is sent
+    // unencrypted. Use this for a server on this host, or on a network you
+    // trust.
+    //
+    // Either way the server's certificate has to be valid for the hostname
+    // given here, or logins fail.
 
     // Standard IMAP
     $auth_imap_host = "localhost";
