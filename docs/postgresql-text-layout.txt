@@ -1,0 +1,64 @@
+PostgreSQL databases with the mail in text columns
+==================================================
+
+The schema file for PostgreSQL (maia-pgsql.sql) keeps the mail itself, its
+envelope sender and its recipients in bytea columns:
+
+    maia_mail.contents, maia_mail.sender_email, maia_mail.envelope_to
+
+Databases made from an older schema may have text columns there instead.
+Maia still works with them, with the limits below.
+
+Which layout you have
+---------------------
+
+    SELECT column_name, data_type FROM information_schema.columns
+    WHERE table_name = 'maia_mail'
+      AND column_name IN ('contents', 'sender_email', 'envelope_to');
+
+bytea in all three is the current layout. text is the older one.
+
+What works
+----------
+
+Mail whose body is plain ASCII is stored, shown and released as it was
+sent. That includes most mail with accented or other non-ASCII text, which
+arrives quoted-printable or base64 encoded. Backslashes, as in
+C:\Users\name, are kept as they are.
+
+Everything else works as with the current layout, as far as it has been
+tested.
+
+What does not work
+------------------
+
+These were found on a UTF8 database. A database in another encoding was
+not tested.
+
+- Mail with raw 8-bit text in its body, such as UTF-8 sent without
+  quoted-printable or base64, is stored one character per byte. The
+  message viewer shows it garbled: "let’s café" appears as "letâs cafÃ©".
+  A message released from the quarantine carries the altered bytes.
+
+- Mail stored encrypted ($key_file in maiad.conf) can not be read back.
+  The web interface can not show or release it, and process-quarantine.pl
+  can not decrypt a confirmed spam for SpamAssassin to learn. Do not turn
+  on encryption with this layout.
+
+The stored bytes are not lost. For an affected message,
+
+    SELECT convert_to(contents, 'LATIN1') FROM maia_mail WHERE id = ...;
+
+gives back the mail as it was sent.
+
+Moving to the current layout
+----------------------------
+
+Changing the three columns to bytea, with convert_to(..., 'LATIN1') for
+each, ends both limits, and repairs the mail already stored. It rewrites
+the table, so it needs a maintenance window with the filters stopped.
+
+Before you do it, every maiad that writes to the database has to be one
+that stores PostgreSQL bytea columns as binary. An older maiad has its
+inserts of mail with backslashes refused by a bytea column, and answers
+451. The web interface has to read bytea columns as strings as well.
