@@ -1281,8 +1281,11 @@ sub update_mail_stats($$$$$) {
         $sth2->execute($user_id)
              or fatal($wid, sprintf("Couldn't execute query: %s", $dbh->errstr));
 
-        # User already has a stats record, update it.
-        if ($user_id == $sth2->fetchrow()) {
+        # User already has a stats record, update it. (An account made at
+        # its first login has none yet: fetchrow_array then returns
+        # nothing, which must not be compared as a number.)
+        my ($stats_user_id) = $sth2->fetchrow_array();
+        if (defined $stats_user_id) {
             $update = "UPDATE maia_stats SET oldest_" .   $type . "_date = ?, " .
                                             "newest_" .   $type . "_date = ?, " .
                                             "lowest_" .   $type . "_score = ?, " .
