@@ -1,0 +1,109 @@
+PostgreSQL databases with the mail in text columns
+==================================================
+
+The schema file for PostgreSQL (maia-pgsql.sql) keeps these columns as
+bytea:
+
+    maia_mail.contents, maia_mail.sender_email, maia_mail.envelope_to,
+    users.email, mailaddr.email, maia_tokens.data
+
+Databases made from an older schema may have some of them as text. Maia
+still works with that layout, with the limits below. maiadbtool.pl can
+upgrade such a database to the current layout, which ends the limits and
+repairs most of what is stored.
+
+Which layout you have
+---------------------
+
+    maiadbtool.pl --check-pg-layout
+
+lists the six columns and their types, and changes nothing. Or ask the
+database:
+
+    SELECT table_schema, table_name, column_name, data_type
+    FROM information_schema.columns
+    WHERE (table_name, column_name) IN (('users','email'), ('mailaddr','email'),
+          ('maia_mail','sender_email'), ('maia_mail','envelope_to'),
+          ('maia_mail','contents'), ('maia_tokens','data'));
+
+What works with the older layout
+--------------------------------
+
+Mail whose body is plain ASCII is stored, shown and released as it was
+sent. That includes most mail with accented or other non-ASCII text, which
+arrives quoted-printable or base64 encoded. Backslashes, as in
+C:\Users\name, are kept as they are.
+
+Everything else works as with the current layout, as far as it has been
+tested.
+
+What does not work
+------------------
+
+These were found on a UTF8 database. A database in another encoding was
+not tested.
+
+- Mail with raw 8-bit text in its body, such as UTF-8 sent without
+  quoted-printable or base64, is stored one character per byte. The
+  message viewer shows it garbled: "let’s café" appears as "letâs cafÃ©".
+  A message released from the quarantine carries the altered bytes.
+  The upgrade repairs these messages.
+
+- Mail stored encrypted ($key_file in maiad.conf) is cut short at its
+  first NUL byte, which nearly every encrypted message has. It can not be
+  shown, released or learned from, and the upgrade can not bring back what
+  was cut off. Do not turn on encryption before the upgrade.
+
+Upgrading to the current layout
+-------------------------------
+
+The upgrade makes each of the columns above that is text bytea, with
+convert_to(..., 'LATIN1'): that gives back the bytes maiad stored, one per
+character. It handles UTF8 databases only.
+
+Before you start:
+
+- Every maiad that writes to the database must store mail in bytea columns
+  as binary. An older maiad has its inserts of mail with backslashes
+  refused by a bytea column, and answers 451. A maiad from this source does
+  it from the commit "maiad: PostgreSQL stores subjects as text and mail as
+  binary" on.
+
+- The web interface must read bytea columns as strings: php/maia_db.php
+  sets PDO::ATTR_STRINGIFY_FETCHES.
+
+- Make a backup of the database.
+
+- The upgrade writes each table anew. For maia_mail that needs about as
+  much free disk space again as the table uses, and takes as long as
+  writing it takes on your server. --check-pg-layout gives each table's
+  size.
+
+The steps:
+
+1. Run maiadbtool.pl --check-pg-layout. Where it lists problems, deal with
+   them first:
+
+   - Rows with characters that are not single bytes can not be converted.
+     maiad does not write those, so look into where they came from.
+
+   - Addresses with non-ASCII characters: the web interface writes them as
+     UTF-8 text, maiad one character per byte, and the tool can not tell
+     which it was. Change or remove them, and add them again afterwards.
+
+2. Stop every maiad that uses the database, on every mail filter. maiad
+   decides once per database connection how to store mail, so one left
+   running would go on storing it the old way. The mail servers hold on
+   to their mail meanwhile and try again. The web interface and the cron
+   scripts can keep running: what they do during the upgrade waits for it,
+   or fails and works again afterwards.
+
+3. Run maiadbtool.pl --upgrade-pg-layout. It converts the columns in one
+   transaction, then checks that every table has the same number of rows
+   and that the columns are bytea. If anything fails, nothing is changed,
+   and it says why. It waits a minute at most for another transaction to
+   let go of a table.
+
+4. Start the filters again.
+
+maiadbtool.pl --check-pg-layout then reports the current layout.

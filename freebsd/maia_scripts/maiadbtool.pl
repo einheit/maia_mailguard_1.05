@@ -125,6 +125,7 @@ sub convert_address_to_user_id($$$$);
 sub link_address_from_ldif($$$$$$$$$$$);
 sub import_wblist_csv($$$$);
 sub export_wblist_csv($$$$);
+sub pg_layout($$);
 
 
 # name of this script
@@ -165,6 +166,8 @@ my $reset_passwords_from_file = undef;
 my $clear_bayes = 0;
 my $clear_awl = 0;
 my $expire_bayes = 0;
+my $check_pg_layout = 0;
+my $upgrade_pg_layout = 0;
 my $prune_awl = undef;
 my $sysconfig_ref = {};
 my $help = 0;
@@ -195,6 +198,8 @@ GetOptions("add-address|add-addresses=s" => \@add_addresses,
            "clear-bayes" => \$clear_bayes,
            "clear-awl" => \$clear_awl,
            "expire-bayes" => \$expire_bayes,
+           "check-pg-layout" => \$check_pg_layout,
+           "upgrade-pg-layout" => \$upgrade_pg_layout,
            "prune-awl:s" => \$prune_awl,
            "sa-learn=s" => \$sa_learn,
            "preserve-case" => \$preserve_case,
@@ -248,6 +253,8 @@ if ($help) {
            "   --clear-bayes                      : empty the Bayes database\n" .
            "   --clear-awl                        : empty the AWL database\n" .
            "   --expire-bayes                     : expire Bayes tokens\n" .
+           "   --check-pg-layout                  : PostgreSQL: report the columns of an older layout, and what upgrading needs\n" .
+           "   --upgrade-pg-layout                : PostgreSQL: make those columns bytea, as in the current schema\n" .
            "   --prune-awl [min]                  : prune the AWL database, removing entries with less than [min] occurrences\n" .
            "   --sa-learn path                    : path to your sa-learn script\n" .
            "   --help                             : display this help text\n" .
@@ -321,6 +328,11 @@ if (defined($dsn) && defined($username) && defined($password)) {
 
 } else {
     fatal("Can't connect to the Maia database (missing \$dsn, \$username, or \$password in maia.conf)");
+}
+
+# Check or upgrade the layout of a PostgreSQL database, and do nothing else.
+if ($check_pg_layout || $upgrade_pg_layout) {
+    exit(pg_layout($dbh, $upgrade_pg_layout) ? 0 : 1);
 }
 
 if ((@reset_passwords || defined($reset_passwords_from_file)) && lc($sysconfig_ref->{'issue_passwords'}) ne 'y') {
@@ -2034,4 +2046,174 @@ sub set_wb_status($$$$) {
     $sth->execute($wb, $user_id, $addr_id)
         or fatal(sprintf("Couldn't execute query: %s", $dbh->errstr));
     $sth->finish;
+}
+
+
+# Check, or upgrade, the layout of a PostgreSQL database. The current schema
+# (maia-pgsql.sql) keeps the columns below as bytea; a database made from an
+# older schema may have them as text. In a UTF8 database maiad's mail went into
+# such a column one character per byte (U+0001 to U+00FF): raw 8-bit text came
+# back altered, and mail stored encrypted could not be read. Converting each of
+# them with convert_to(..., 'LATIN1') gives those bytes back, so the upgrade
+# repairs what is stored. Returns 1 when all is well (checked, or upgraded),
+# 0 otherwise.
+sub pg_layout($$) {
+    my ($dbh, $upgrade) = @_;
+
+    binmode(STDOUT, ':encoding(UTF-8)');  # for addresses with non-ASCII characters
+    fatal("--check-pg-layout and --upgrade-pg-layout are for PostgreSQL databases.")
+        if $dbh->{Driver}->{Name} ne 'Pg';
+
+    my @columns = (['users', 'email'], ['mailaddr', 'email'],
+                   ['maia_mail', 'sender_email'], ['maia_mail', 'envelope_to'],
+                   ['maia_mail', 'contents'], ['maia_tokens', 'data']);
+    my $problems = 0;
+    my %text;      # table => [schema, [columns to convert]]
+    my @tables;    # those tables, in the order above
+
+    my ($encoding) = $dbh->selectrow_array("SHOW server_encoding");
+    output("Database encoding: " . (defined $encoding ? $encoding : "unknown"));
+
+    foreach my $c (@columns) {
+        my ($table, $column) = @$c;
+        # Each table is found the way Maia's own queries find it: through
+        # the search path, which looks in a schema named after the database
+        # user, where there is one, before public.
+        my ($schema, $type) = $dbh->selectrow_array(
+            "SELECT n.nspname, format_type(a.atttypid, a.atttypmod) " .
+            "FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace " .
+                            "JOIN pg_attribute a ON a.attrelid = c.oid " .
+            "WHERE c.oid = to_regclass(?) AND a.attname = ? AND NOT a.attisdropped",
+            undef, $table, $column);
+        if (!defined $type) {
+            output("$table.$column: not found");
+            $problems++;
+        } elsif ($type eq 'bytea') {
+            output("$schema.$table.$column: bytea, as in the current schema");
+        } elsif ($type eq 'text' || $type =~ /^character varying/) {
+            output("$schema.$table.$column: $type, to be made bytea");
+            if (!$text{$table}) {
+                $text{$table} = [$schema, []];
+                push @tables, $table;
+            }
+            push @{$text{$table}->[1]}, $column;
+        } else {
+            output("$schema.$table.$column: $type, which this tool does not convert");
+            $problems++;
+        }
+    }
+
+    if (!@tables) {
+        if ($problems) {
+            output("The layout could not be checked: see above.");
+            return 0;
+        }
+        output("The database has the current layout: there is nothing to upgrade.");
+        return 1;
+    }
+    if (!defined $encoding || $encoding ne 'UTF8') {
+        output("This tool upgrades UTF8 databases only. Nothing was changed.");
+        return 0;
+    }
+
+    foreach my $table (@tables) {
+        my ($schema, $cols) = @{$text{$table}};
+        my $qt = $dbh->quote_identifier($schema, $table);
+        foreach my $column (@$cols) {
+            my $qc = $dbh->quote_identifier($column);
+            # Only characters U+0001 to U+00FF go back to one byte each.
+            my ($n) = $dbh->selectrow_array(
+                "SELECT COUNT(*) FROM $qt WHERE $qc ~ '[^\\x01-\\xff]'");
+            if (!defined $n) {
+                output("$table.$column: could not be read: " . $dbh->errstr);
+                $problems++;
+            } elsif ($n > 0) {
+                output("$table.$column: $n row(s) hold characters that are not single bytes, " .
+                       "and can not be converted");
+                $problems++;
+            }
+            next if $column ne 'email';
+            # An address with a non-ASCII character may have been written by
+            # the web interface, as UTF-8 text, or by maiad, one character per
+            # byte. Which one, this tool can not tell, so it leaves them to you.
+            my $addresses = $dbh->selectcol_arrayref(
+                "SELECT $qc FROM $qt WHERE $qc ~ '[^\\x01-\\x7f]' ORDER BY 1");
+            if ($addresses && @$addresses) {
+                output("$table.$column: " . scalar(@$addresses) . " address(es) with non-ASCII " .
+                       "characters, to be changed or removed before the upgrade:");
+                my $shown = 0;
+                foreach my $address (@$addresses) {
+                    last if ++$shown > 20;
+                    output("    $address");
+                }
+                output("    (and " . (@$addresses - 20) . " more)") if @$addresses > 20;
+                $problems++;
+            }
+        }
+        my ($rows) = $dbh->selectrow_array("SELECT COUNT(*) FROM $qt");
+        my ($size) = $dbh->selectrow_array("SELECT pg_size_pretty(pg_total_relation_size(to_regclass(?)))",
+                                           undef, $qt);
+        output("$schema.$table: " . (defined $rows ? $rows : "?") . " rows, " .
+               (defined $size ? $size : "size unknown") .
+               ". The upgrade writes it anew: it needs about as much free disk space again.");
+    }
+
+    my ($others) = $dbh->selectrow_array(
+        "SELECT COUNT(*) FROM pg_stat_activity WHERE datname = current_database() AND pid <> pg_backend_pid()");
+    output("Other connections to this database just now: " . (defined $others ? $others : "unknown") . ".");
+
+    if ($problems) {
+        output($upgrade ? "Not upgraded: see above. Nothing was changed."
+                        : "The upgrade would stop at the problems above.");
+        return 0;
+    }
+    if (!$upgrade) {
+        output("--upgrade-pg-layout would make the columns above bytea. Stop every maiad " .
+               "that uses this database first, and start them again afterwards.");
+        return 1;
+    }
+
+    $dbh->{PrintError} = 0;
+    $dbh->{RaiseError} = 1;
+    $dbh->{AutoCommit} = 0;
+    my $ok = eval {
+        # Wait a minute at most for a lock: a transaction left open elsewhere
+        # would otherwise hold up the upgrade, and every maiad behind it.
+        $dbh->do("SET LOCAL lock_timeout = '60s'");
+        foreach my $table (@tables) {
+            my ($schema, $cols) = @{$text{$table}};
+            my $qt = $dbh->quote_identifier($schema, $table);
+            my ($before) = $dbh->selectrow_array("SELECT COUNT(*) FROM $qt");
+            output("Converting $schema.$table (" . join(", ", @$cols) . ")");
+            $dbh->do("ALTER TABLE $qt " . join(", ", map {
+                         my $qc = $dbh->quote_identifier($_);
+                         "ALTER COLUMN $qc TYPE bytea USING convert_to($qc, 'LATIN1')"
+                     } @$cols));
+            my ($after) = $dbh->selectrow_array("SELECT COUNT(*) FROM $qt");
+            die "$schema.$table had $before rows before and $after after\n" if $after != $before;
+            foreach my $column (@$cols) {
+                my ($type) = $dbh->selectrow_array(
+                    "SELECT format_type(atttypid, atttypmod) FROM pg_attribute " .
+                    "WHERE attrelid = to_regclass(?) AND attname = ?", undef, $qt, $column);
+                die "$schema.$table.$column is $type after the upgrade\n" if $type ne 'bytea';
+            }
+            output("$schema.$table: $after rows, converted");
+        }
+        $dbh->commit;
+        1;
+    };
+    if (!$ok) {
+        my $error = $@;
+        eval { $dbh->rollback; };
+        chomp $error;
+        output("Not upgraded, nothing was changed: $error");
+        return 0;
+    }
+    $dbh->{AutoCommit} = 1;
+    foreach my $table (@tables) {
+        my ($schema) = @{$text{$table}};
+        eval { $dbh->do("ANALYZE " . $dbh->quote_identifier($schema, $table)); };
+    }
+    output("Upgraded: the database has the current layout. Start the filters again.");
+    return 1;
 }
