@@ -40,6 +40,7 @@ function set_wb_status($user_id, $addr_id, $wb)
     } catch (PDOException $e) {
         return 'text_wblist_error';
     }
+    return 'text_lists_updated';
 }
 
 
