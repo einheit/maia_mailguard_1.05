@@ -123,6 +123,19 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
    // Register our session variables
    $uid = $_SESSION["uid"];
    $euid = $_SESSION["euid"];
+
+   // Acting as another account (set by ximpersonate.php) is checked
+   // again on every page, so that no page acts as an account this login
+   // may not act as, whatever led there, and a change of rights since (an
+   // administrator demoted, a user promoted) takes effect at once. If the
+   // check fails, the session goes back to the login's own account.
+if ($euid != $uid) {
+    require_once "maia_db.php";
+    if (!may_act_as($uid, $euid)) {
+        $euid = $uid;
+        $_SESSION["euid"] = $uid;
+    }
+}
 if (isset($_SESSION["cookies"])) {
     $cookies = $_SESSION["cookies"];
 } else {
