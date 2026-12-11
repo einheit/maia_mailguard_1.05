@@ -1,0 +1,182 @@
+Upgrading an older Maia database to the current layout
+=====================================================
+
+A Maia database made from an older schema can lack columns, keys and
+functions the current one has, or keep mail and addresses as text where the
+current schema keeps them as bytes. maiadbtool.pl checks a database for all
+of that and brings it up to date:
+
+    maiadbtool.pl --check-layout      reports what the upgrade would do,
+                                      and changes nothing
+    maiadbtool.pl --upgrade-layout    does it
+
+It upgrades PostgreSQL databases. The oldest database taken is one of
+Maia 1.0.2a (schema version 9). Older
+ones have to be brought to 1.0.2a first, with the upgrade.php of that
+release.
+
+Maia used to upgrade its database from the web interface
+(php/admin/upgrade.php, schema versions 10 to 15). That upgrader is no
+longer shipped, and it often stopped part-way: on PostgreSQL its step 12
+fails on every 1.0.2a database, and its step 14 on any mail with a
+backslash; on MySQL its step 14 fails on utf8 tables with long subjects,
+and its step 15 on 8-bit subjects. maiadbtool.pl does the same changes, and
+decides each one by looking at the database itself, not at the version in
+schema_info. A database left part-way by the old upgrader, or changed by
+hand, is taken as it is, and a second run finds nothing to do.
+
+--check-layout ends with exit status 0 when the database has the current
+layout, 2 when it can be upgraded, and 1 when something is in the way (or
+the database could not be checked). --upgrade-layout ends with 0 when the
+database has the current layout afterwards, and 1 otherwise.
+
+The current maiad and web interface expect the current layout. Upgrade the
+database before you start them on it.
+
+
+What the upgrade does
+---------------------
+
+Only what is missing or different is done; the check lists it.
+
+- awl: the columns signedby and lastupdate, ip widened to 40 characters,
+  count and totscore not null, and the primary key (username, email,
+  signedby, ip). On PostgreSQL, the trigger awl_stamp, which keeps
+  lastupdate current.
+- maia_domains: the columns routing_domain (filled in from domain, as the
+  old upgrader did) and transport, and an index on routing_domain.
+- maia_mail: the column autolearn_status, and indexes on sender_email,
+  subject and score.
+- maia_users: primary_email_id unique. users and mailaddr: email unique.
+- Mail and addresses become bytes: users.email, mailaddr.email,
+  maia_mail.sender_email, maia_mail.envelope_to, maia_mail.contents,
+  maia_tokens.data, awl.email and bayes_token.token (see below for how).
+- PostgreSQL: the functions greatest_int(), least_int() and put_tokens()
+  of SpamAssassin's Bayes store; sequences behind the highest id in their
+  table moved on past it (the 1.0.2a schema put its first rows in with the
+  ids given, so the next row added to such a table was refused); and
+  maia_mail.subject made text again where the old upgrader left it bytea.
+- schema_info set to version 15.
+
+Left as they are: columns of a wider type than the schema file has (bigint
+for integer, say), defaults that differ, and tables, indexes or triggers
+the schema file does not have. Settings are left as they are too: a 1.0.2a
+database names its templates newuser.tpl and reminder.tpl without a
+directory, which you may have to set to where your templates are, under
+System Configuration in the web interface.
+
+
+How mail and addresses become bytes
+-----------------------------------
+
+maiad hands mail to the database as the bytes it received. What a text
+column then holds depends on the database and on the driver maiad used;
+the upgrade gets those bytes back as follows.
+
+PostgreSQL, UTF8 database:
+
+- A current DBD::Pg stores mail in a text column one character per byte.
+  Such a row is converted one byte per character (convert_to(..., 'LATIN1')),
+  which gives the bytes back.
+
+- An old DBD::Pg sent the bytes as they were. The database took mail that
+  was valid UTF-8, as UTF-8 characters, and refused any other. A row with
+  a character beyond U+00FF can only be one of these, and is converted as
+  UTF-8, which gives its bytes back.
+
+PostgreSQL, SQL_ASCII or LATIN1 database: the bytes are stored as they
+are, and are taken as they are. Databases in other encodings are not
+upgraded.
+
+What can not be told apart: UTF-8 mail with no character beyond U+00FF,
+such as "café", stored as characters by an old DBD::Pg, comes back as
+Latin-1 bytes. The message is still readable, with its accented letters in
+the wrong encoding. Only mail in the quarantine at the time of the upgrade
+is affected.
+
+What is not there to convert: mail an old DBD::Pg sent to a UTF8 database
+that was not valid UTF-8 was refused when it arrived, and was never stored.
+
+Addresses are only converted when they are plain ASCII: the web interface
+wrote them as UTF-8 and maiad one character per byte, and a wrong guess
+would matter for an address. The check lists any others; change or remove
+them, then run it again.
+
+
+Before you start
+----------------
+
+- Make a backup of the database.
+
+- The upgrade writes each converted table anew. For maia_mail that needs
+  about as much free disk space again as the table uses, and takes as long
+  as writing it takes on your server. --check-layout gives each table's
+  size.
+
+- Every maiad that writes to the database has to be one which stores mail
+  in bytea columns as binary. An older maiad has its inserts of mail with
+  backslashes refused by a bytea column, and answers 451. A maiad from
+  this source does it from the commit "maiad: PostgreSQL stores subjects
+  as text and mail as binary" on.
+
+- The web interface must read bytea columns as strings: php/maia_db.php
+  sets PDO::ATTR_STRINGIFY_FETCHES.
+
+
+The steps
+---------
+
+1. Run maiadbtool.pl --check-layout. Where it lists problems, deal with
+   them first:
+
+   - Addresses with characters beyond ASCII: see above.
+
+   - Accounts sharing a primary address: point each at an address of its
+     own (maia_users.primary_email_id is the id of the address in users).
+
+   - Addresses there more than once in users or mailaddr: remove the extra
+     rows.
+
+   - plpgsql not installed: CREATE EXTENSION plpgsql; installs it.
+
+2. Stop every maiad that uses the database, on every mail filter. maiad
+   decides once per database connection how to store mail, so one left
+   running would go on storing it the old way. The mail servers hold on to
+   their mail meanwhile and try again.
+
+3. Run maiadbtool.pl --upgrade-layout.
+
+   On PostgreSQL it makes every change in one transaction, and checks the
+   database once more before it commits: if anything fails, or anything is
+   left to do, nothing is changed, and it says why. It waits a minute at
+   most for another transaction to let go of a table. The web interface
+   and the cron scripts can keep running: what they do during the upgrade
+   waits for it, or fails and works again afterwards.
+
+4. Start the filters again.
+
+maiadbtool.pl --check-layout then reports the current layout.
+
+
+Running maiad before the upgrade
+--------------------------------
+
+A PostgreSQL database which has the current layout apart from keeping
+mail and addresses as text works with the current maiad, with these
+limits, found on a UTF8 database:
+
+- Mail with raw 8-bit text in its body, such as UTF-8 sent without
+  quoted-printable or base64, is stored one character per byte. The
+  message viewer shows it garbled: "let’s café" appears as "letâs cafÃ©".
+  A message released from the quarantine carries the altered bytes. The
+  upgrade repairs these messages.
+
+- Mail stored encrypted ($key_file in maiad.conf) is cut short at its first
+  NUL byte, which nearly every encrypted message has. It can not be shown,
+  released or learned from, and the upgrade can not bring back what was
+  cut off. Do not turn on encryption before the upgrade.
+
+Mail whose body is plain ASCII is stored, shown and released as it was
+sent. That includes most mail with accented or other non-ASCII text, which
+arrives quoted-printable or base64 encoded. Backslashes, as in
+C:\Users\name, are kept as they are.
