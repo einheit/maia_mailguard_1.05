@@ -144,6 +144,11 @@ sub layout_pg_bytes($$);
 sub layout_plan_pg($);
 sub layout_put_tokens();
 sub layout_upgrade_pg($$);
+sub layout_table_mysql($$);
+sub layout_mysql_index($$);
+sub layout_size($);
+sub layout_plan_mysql($);
+sub layout_upgrade_mysql($$);
 
 
 # name of this script
@@ -2087,14 +2092,16 @@ sub db_layout($$) {
 
     binmode(STDOUT, ':encoding(UTF-8)');  # for addresses with non-ASCII characters
     my $driver = $dbh->{Driver}->{Name};
-    if ($driver ne 'Pg') {
-        output("--check-layout and --upgrade-layout work with PostgreSQL databases, not $driver ones.");
+    my $mysql = ($driver eq 'mysql' || $driver eq 'MariaDB');
+    if ($driver ne 'Pg' && !$mysql) {
+        output("--check-layout and --upgrade-layout work with PostgreSQL, MySQL and MariaDB " .
+               "databases, not $driver ones.");
         return 1;
     }
     $dbh->{PrintError} = 0;
     $dbh->{RaiseError} = 1;
 
-    my $plan = eval { layout_plan_pg($dbh) };
+    my $plan = eval { $mysql ? layout_plan_mysql($dbh) : layout_plan_pg($dbh) };
     if (!$plan) {
         my $error = $@;
         chomp $error;
@@ -2124,10 +2131,11 @@ sub db_layout($$) {
     }
     if (!$upgrade) {
         output("--upgrade-layout would make these changes. Back up the database and stop every maiad " .
+               ($mysql ? ", Maia web server and Maia script " : "") .
                "which uses it first; start them again afterwards.");
         return 2;
     }
-    return layout_upgrade_pg($dbh, $plan);
+    return $mysql ? layout_upgrade_mysql($dbh, $plan) : layout_upgrade_pg($dbh, $plan);
 }
 
 
@@ -2143,16 +2151,17 @@ sub layout_tables() {
 
 
 # The columns the current schema keeps as bytes, where an older one has text:
-# [table, column, address?]. Addresses have to be plain ASCII to be converted.
+# [table, column, address?, MySQL type, MySQL default]. Addresses have to be
+# plain ASCII to be converted.
 sub layout_binary_columns() {
-    return (['users', 'email', 1],
-            ['mailaddr', 'email', 1],
-            ['maia_mail', 'sender_email', 0],
-            ['maia_mail', 'envelope_to', 0],
-            ['maia_mail', 'contents', 0],
-            ['maia_tokens', 'data', 0],
-            ['awl', 'email', 0],
-            ['bayes_token', 'token', 0]);
+    return (['users', 'email', 1, 'VARBINARY(255)', undef],
+            ['mailaddr', 'email', 1, 'VARBINARY(255)', undef],
+            ['maia_mail', 'sender_email', 0, 'VARBINARY(255)', undef],
+            ['maia_mail', 'envelope_to', 0, 'BLOB', undef],
+            ['maia_mail', 'contents', 0, 'LONGBLOB', undef],
+            ['maia_tokens', 'data', 0, 'BLOB', undef],
+            ['awl', 'email', 0, 'VARBINARY(255)', "''"],
+            ['bayes_token', 'token', 0, 'BINARY(5)', "''"]);
 }
 
 
@@ -2168,7 +2177,7 @@ sub layout_problem($$) {
 }
 
 
-# An error from DBI, without its "DBD::Pg::db do failed:" and its "at ... line".
+# An error from DBI, without its "DBD::...::db do failed:" and its "at ... line".
 sub layout_error($) {
     my ($error) = @_;
     $error =~ s/^DBD::\w+::\w+ \w+ failed: //;
@@ -2732,6 +2741,422 @@ sub layout_upgrade_pg($$) {
     }
     $dbh->{AutoCommit} = 1;
     eval { $dbh->do("ANALYZE $_"); } foreach @{$plan->{analyze}};
+    output("Upgraded: the database has the current layout. Start the filters again.");
+    return 0;
+}
+
+
+#
+# MySQL and MariaDB
+#
+
+# A table of the database in use, with its columns (in order) and indexes;
+# undef if there is none.
+sub layout_table_mysql($$) {
+    my ($dbh, $name) = @_;
+    my ($found, $engine) = $dbh->selectrow_array(
+        "SELECT TABLE_NAME, ENGINE FROM information_schema.TABLES " .
+        "WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ?", undef, $name);
+    return undef if !defined $found;
+    my %table = (name => $found, engine => $engine, q => $dbh->quote_identifier($found),
+                 cols => {}, order => [], indexes => []);
+    my $columns = $dbh->selectall_arrayref(
+        "SELECT COLUMN_NAME, LOWER(COLUMN_TYPE), IS_NULLABLE, CHARACTER_SET_NAME " .
+        "FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? " .
+        "ORDER BY ORDINAL_POSITION", undef, $found);
+    foreach my $c (@$columns) {
+        $table{cols}->{$c->[0]} = { type => $c->[1], notnull => ($c->[2] eq 'NO'), charset => $c->[3] };
+        push @{$table{order}}, $c->[0];
+    }
+    my $indexes = $dbh->selectall_arrayref(
+        "SELECT INDEX_NAME, NON_UNIQUE, COLUMN_NAME, SUB_PART FROM information_schema.STATISTICS " .
+        "WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? ORDER BY INDEX_NAME, SEQ_IN_INDEX",
+        undef, $found);
+    my %index;
+    foreach my $i (@$indexes) {
+        my ($index_name, $non_unique, $column, $part) = @$i;
+        if (!$index{$index_name}) {
+            $index{$index_name} = { name => $index_name, unique => !$non_unique,
+                                    primary => ($index_name eq 'PRIMARY'), cols => [], parts => [] };
+            push @{$table{indexes}}, $index{$index_name};
+        }
+        push @{$index{$index_name}->{cols}}, $column;
+        push @{$index{$index_name}->{parts}}, $part;
+    }
+    return \%table;
+}
+
+
+# The definition of an index, to add it again.
+sub layout_mysql_index($$) {
+    my ($dbh, $index) = @_;
+    my @columns;
+    for my $n (0 .. $#{$index->{cols}}) {
+        my $part = $index->{parts}->[$n];
+        push @columns, $dbh->quote_identifier($index->{cols}->[$n]) . (defined $part ? "($part)" : "");
+    }
+    return "ADD PRIMARY KEY (" . join(', ', @columns) . ")" if $index->{primary};
+    return ($index->{unique} ? "ADD UNIQUE " : "ADD INDEX ") .
+           $dbh->quote_identifier($index->{name}) . " (" . join(', ', @columns) . ")";
+}
+
+
+# A size in bytes, to show.
+sub layout_size($) {
+    my ($bytes) = @_;
+    return "size unknown" if !defined $bytes;
+    return "$bytes bytes" if $bytes < 10240;
+    return int($bytes / 1024 + 0.5) . " kB" if $bytes < 10485760;
+    return int($bytes / 1048576 + 0.5) . " MB" if $bytes < 10737418240;
+    return int($bytes / 1073741824 + 0.5) . " GB";
+}
+
+
+sub layout_plan_mysql($) {
+    my ($dbh) = @_;
+    my $plan = { changes => [], problems => [], notes => [] };
+
+    my ($version) = $dbh->selectrow_array("SELECT VERSION()");
+    my ($charset) = $dbh->selectrow_array("SELECT @\@character_set_database");
+    push @{$plan->{notes}}, (($version || '') =~ /mariadb/i ? "MariaDB" : "MySQL") .
+                            " database, server version $version, character set $charset";
+
+    my (%t, @missing);
+    foreach my $name (layout_tables()) {
+        $t{$name} = layout_table_mysql($dbh, $name);
+        push @missing, $name if !$t{$name};
+    }
+    return $plan if layout_too_old($plan, \%t, \@missing);
+    my @other = grep { ($t{$_}->{engine} || '') !~ /^InnoDB$/i } layout_tables();
+    push @{$plan->{notes}}, "Not InnoDB: " . layout_list(@other) . ". The upgrade works with them, " .
+                            "but can not undo a step on them which fails part-way."
+        if @other;
+
+    # awl: new columns, which a key then takes in.
+    my $awl = $t{awl};
+    my (@what, @alter, @before);
+    if (!$awl->{cols}->{signedby}) {
+        push @what, "add signedby";
+        push @alter, "ADD COLUMN signedby VARCHAR(255) NOT NULL DEFAULT ''";
+    }
+    if (!$awl->{cols}->{lastupdate}) {
+        push @what, "add lastupdate";
+        push @alter, "ADD COLUMN lastupdate TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP " .
+                     "ON UPDATE CURRENT_TIMESTAMP";
+    }
+    my $ip = $awl->{cols}->{ip};
+    if ($ip && $ip->{type} =~ /^varchar\((\d+)\)$/ && $1 < 40) {
+        push @what, "ip to 40 characters";
+        push @alter, "MODIFY COLUMN ip VARCHAR(40)" .
+                     ($ip->{charset} ? " CHARACTER SET $ip->{charset}" : "") . " NOT NULL DEFAULT ''";
+    }
+    my $totscore = $awl->{cols}->{totscore};
+    if ($totscore && !$totscore->{notnull}) {
+        push @what, "totscore NOT NULL";
+        push @before, "UPDATE $awl->{q} SET totscore = 0 WHERE totscore IS NULL";
+        push @alter, "MODIFY COLUMN totscore $totscore->{type} NOT NULL DEFAULT 0";
+    }
+    layout_change($plan, "awl: " . layout_list(@what), @before, "ALTER TABLE $awl->{q} " . join(', ', @alter))
+        if @alter;
+
+    # maia_domains: routing domain and transport.
+    my $domains = $t{maia_domains};
+    my $fill = 0;
+    @what = ();
+    @alter = ();
+    if (!$domains->{cols}->{routing_domain}) {
+        push @what, "add routing_domain";
+        push @alter, "ADD COLUMN routing_domain VARCHAR(255) NOT NULL DEFAULT ''";
+        $fill = 1;
+    } else {
+        my ($set, $all) = $dbh->selectrow_array(
+            "SELECT COUNT(NULLIF(routing_domain, '')), COUNT(*) FROM $domains->{q}");
+        $fill = ($all > 0 && $set == 0);
+    }
+    if (!$domains->{cols}->{transport}) {
+        push @what, "add transport";
+        push @alter, "ADD COLUMN transport VARCHAR(255) NOT NULL DEFAULT ':'";
+    }
+    push @what, "fill in routing_domain from domain" if $fill;
+    layout_change($plan, "maia_domains: " . layout_list(@what),
+                  (@alter ? ("ALTER TABLE $domains->{q} " . join(', ', @alter)) : ()),
+                  ($fill ? ("UPDATE $domains->{q} SET routing_domain = SUBSTRING(domain, 2) " .
+                            "WHERE routing_domain = ''",
+                            "UPDATE $domains->{q} SET routing_domain = '*' WHERE domain = '\@.'") : ()))
+        if @what;
+
+    # maia_mail: autolearn status.
+    my $mail = $t{maia_mail};
+    layout_change($plan, "maia_mail: add autolearn_status",
+                  "ALTER TABLE $mail->{q} ADD COLUMN autolearn_status VARCHAR(15) NOT NULL " .
+                  "DEFAULT 'unavailable'")
+        if !$mail->{cols}->{autolearn_status};
+
+    # Text which becomes bytes. A column in latin1 (or ascii) holds the bytes
+    # maiad sent, as they are, and is changed in place. A column in utf8
+    # holds what maiad sent over a latin1 connection, one character per byte,
+    # or over a utf8 connection, as UTF-8 characters: a value which can not be
+    # latin1 can only be the latter. Such a column, and maia_mail.subject,
+    # which becomes UTF-8 text, are converted value by value into a new
+    # column, which then takes the old one's place.
+    my (%direct, %rule, %limit, @convert_tables, @cannot);
+    foreach my $c (layout_binary_columns()) {
+        my ($table, $column, $address, $type, $default) = @$c;
+        my $tt = $t{$table};
+        my $col = $tt->{cols}->{$column};
+        if (!$col) {
+            layout_problem($plan, "$table.$column: not found");
+            next;
+        }
+        next if $col->{type} =~ /^(var)?binary\(|^(tiny|medium|long)?blob$/;
+        if ($col->{type} !~ /^(var)?char\(|^(tiny|medium|long)?text$/) {
+            layout_problem($plan, "$table.$column: $col->{type}, which this tool does not convert");
+            next;
+        }
+        my $cs = lc($col->{charset} || '');
+        my $qc = $dbh->quote_identifier($column);
+        my $definition = $type . ($col->{notnull} ? " NOT NULL" : " NULL") .
+                         (defined $default ? " DEFAULT $default" : "");
+        if ($address) {
+            my $non_ascii = "CAST($qc AS BINARY) <> CAST(CONVERT($qc USING ascii) AS BINARY)";
+            my ($count) = $dbh->selectrow_array("SELECT COUNT(*) FROM $tt->{q} WHERE $non_ascii");
+            my $some = $dbh->selectcol_arrayref(
+                "SELECT CAST($qc AS BINARY) FROM $tt->{q} WHERE $non_ascii ORDER BY 1 LIMIT 20");
+            layout_addresses($plan, "$table.$column", $some, $count);
+            $cs = 'latin1' if $cs =~ /^utf8/;   # plain ASCII is the same bytes in either
+        }
+        if ($cs eq 'latin1' || $cs eq 'ascii') {
+            push @{$direct{$table}}, "MODIFY COLUMN $qc $definition";
+        } elsif ($cs =~ /^utf8(mb3|mb4)?$/) {
+            my $bytes = "IF(CONVERT(CONVERT($qc USING latin1) USING $cs) = $qc COLLATE ${cs}_bin, " .
+                        "CAST(CONVERT($qc USING latin1) AS BINARY), CAST($qc AS BINARY))";
+            my ($length) = $type =~ /\((\d+)\)/;
+            $length = 65535 if $type eq 'BLOB';
+            $bytes = "LEFT($bytes, $length)" if $length;
+            push @{$rule{$table}}, [$column, $bytes, $definition];
+            if ($length && $length < 65535) {
+                my ($long) = $dbh->selectrow_array(
+                    "SELECT COUNT(*) FROM $tt->{q} WHERE LENGTH(CAST($qc AS BINARY)) > $length");
+                push @{$plan->{notes}}, "$table.$column: $long value(s) longer than $length bytes " .
+                                        "as UTF-8, which may be cut to $length bytes."
+                    if $long;
+            }
+        } else {
+            push @cannot, "$table.$column (" . ($cs || 'no character set') . ")";
+            next;
+        }
+        push @convert_tables, $table if !grep { $_ eq $table } @convert_tables;
+    }
+    my $subject = $mail->{cols}->{subject};
+    if ($subject) {
+        my $cs = lc($subject->{charset} || '');
+        my $bytes;
+        if ($subject->{type} =~ /^(var)?binary\(|blob$/) {
+            $bytes = "subject";      # left so by the old upgrader at version 14
+        } elsif ($cs eq 'latin1' || $cs eq 'ascii') {
+            $bytes = "CAST(subject AS BINARY)";
+        } elsif ($cs !~ /^utf8(mb3|mb4)?$/) {
+            push @cannot, "maia_mail.subject ($cs)";
+        } elsif ($direct{maia_mail} || $rule{maia_mail}) {
+            # In utf8 already, but stored by the same maiad as the mail: the
+            # bytes as for the mail, once, along with it.
+            $bytes = "IF(CONVERT(CONVERT(subject USING latin1) USING $cs) = subject COLLATE ${cs}_bin, " .
+                     "CAST(CONVERT(subject USING latin1) AS BINARY), CAST(subject AS BINARY))";
+        }
+        if ($bytes) {
+            # UTF-8 where the bytes are that, one character a byte otherwise,
+            # as maiad itself stores a subject.
+            push @{$rule{maia_mail}},
+                ['subject', "IF(CAST(CONVERT($bytes USING utf8mb4) AS BINARY) = $bytes, " .
+                            "CONVERT($bytes USING utf8mb4), CONVERT($bytes USING latin1))",
+                 "VARCHAR(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci" .
+                 ($subject->{notnull} ? " NOT NULL" : " NULL")];
+            push @convert_tables, 'maia_mail' if !grep { $_ eq 'maia_mail' } @convert_tables;
+        }
+    }
+    if (@cannot) {
+        layout_problem($plan, "Columns in a character set this tool does not convert: " . layout_list(@cannot) .
+                              ". It converts latin1, ascii, utf8 and utf8mb4 ones.");
+        @convert_tables = ();
+    }
+
+    foreach my $table (@convert_tables) {
+        my $tt = $t{$table};
+        my ($rows) = $dbh->selectrow_array("SELECT COUNT(*) FROM $tt->{q}");
+        my ($size) = $dbh->selectrow_array(
+            "SELECT DATA_LENGTH + INDEX_LENGTH FROM information_schema.TABLES " .
+            "WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ?", undef, $tt->{name});
+        my @columns = ((map { $_ =~ /^MODIFY COLUMN `?([^` ]+)/ ? $1 : () } @{$direct{$table} || []}),
+                       (map { $_->[0] } @{$rule{$table} || []}));
+        my @bytes = grep { $_ ne 'subject' } @columns;
+        my $what = "$table: " . (@bytes ? layout_list(@bytes) . " to bytes" : "") .
+                   (@bytes && @bytes < @columns ? ", and " : "") .
+                   (@bytes < @columns ? "subject to utf8mb4" : "") .
+                   " (" . layout_rows($rows) . ", " . layout_size($size) .
+                   ": written anew, it needs as much free disk space again)";
+        if (!$rule{$table}) {
+            layout_change($plan, $what, "ALTER TABLE $tt->{q} " . join(', ', @{$direct{$table}}));
+            next;
+        }
+        my @steps;
+        my @left = grep { /^maia_upgrade_/ } @{$tt->{order}};
+        push @steps, "ALTER TABLE $tt->{q} " .
+                     join(', ', map { "DROP COLUMN " . $dbh->quote_identifier($_) } @left)
+            if @left;   # from a run which stopped
+        my (@add, @set, @check, @swap, @readd);
+        my %converted = map { $_->[0] => 1 } @{$rule{$table}};
+        foreach my $index (@{$tt->{indexes}}) {
+            next if !grep { $converted{$_} } @{$index->{cols}};
+            push @swap, $index->{primary} ? "DROP PRIMARY KEY"
+                                          : "DROP INDEX " . $dbh->quote_identifier($index->{name});
+            push @readd, layout_mysql_index($dbh, $index);
+        }
+        foreach my $r (@{$rule{$table}}) {
+            my ($column, $expression, $definition) = @$r;
+            my $qc = $dbh->quote_identifier($column);
+            my $qn = $dbh->quote_identifier("maia_upgrade_$column");
+            (my $type = $definition) =~ s/ (NOT NULL|NULL).*$//;
+            my @order = grep { !/^maia_upgrade_/ } @{$tt->{order}};
+            my ($at) = grep { $order[$_] eq $column } 0 .. $#order;
+            push @add, "ADD COLUMN $qn $type NULL";
+            push @set, "$qn = $expression";
+            push @check, "($qc IS NULL) <> ($qn IS NULL)";
+            push @swap, "DROP COLUMN $qc";
+            push @swap, "CHANGE COLUMN $qn $qc $definition " .
+                        ($at ? "AFTER " . $dbh->quote_identifier($order[$at - 1]) : "FIRST");
+        }
+        push @swap, @{$direct{$table} || []}, @readd;
+        layout_change($plan, $what, @steps,
+                      "ALTER TABLE $tt->{q} " . join(', ', @add),
+                      sub {
+                          my ($dbh) = @_;
+                          # A value which is not valid in the character set it
+                          # is converted to is the case the expressions test
+                          # for: no error.
+                          my ($mode) = $dbh->selectrow_array("SELECT \@\@SESSION.sql_mode");
+                          $dbh->do("SET SESSION sql_mode = ''");
+                          my $ok = eval { $dbh->do("UPDATE $tt->{q} SET " . join(', ', @set)); 1 };
+                          my $error = $@;
+                          $dbh->do("SET SESSION sql_mode = ?", undef, $mode);
+                          die $error if !$ok;
+                          my ($bad) = $dbh->selectrow_array(
+                              "SELECT COUNT(*) FROM $tt->{q} WHERE " . join(' OR ', @check));
+                          die "$bad value(s) could not be converted\n" if $bad;
+                      },
+                      "ALTER TABLE $tt->{q} " . join(', ', @swap));
+    }
+
+    # Keys and indexes.
+    if (!layout_unique($awl, qw(username email signedby ip))) {
+        my @drop;
+        foreach my $index (@{$awl->{indexes}}) {
+            next if !$index->{primary}
+                    && !($index->{unique} && join(',', @{$index->{cols}}) eq 'username,email,ip');
+            push @drop, $index->{primary} ? "DROP PRIMARY KEY"
+                                          : "DROP INDEX " . $dbh->quote_identifier($index->{name});
+        }
+        layout_change($plan, "awl: primary key (username, email, signedby, ip)",
+                      "ALTER TABLE $awl->{q} " .
+                      join(', ', @drop, "ADD PRIMARY KEY (username, email, signedby, ip)"));
+    }
+    foreach my $table ('users', 'mailaddr') {
+        my $tt = $t{$table};
+        next if layout_unique($tt, 'email');
+        my $shared = $dbh->selectcol_arrayref(
+            "SELECT CAST(email AS BINARY) FROM $tt->{q} GROUP BY CAST(email AS BINARY) " .
+            "HAVING COUNT(*) > 1 ORDER BY 1");
+        if (@$shared) {
+            my $count = @$shared;
+            splice(@$shared, 20) if @$shared > 20;
+            layout_problem($plan, "$table: email is not unique, and these addresses are there more than " .
+                                  "once. Remove the extra rows, then run this again:\n" .
+                                  join("\n", map { layout_show($_) } @$shared) .
+                                  ($count > 20 ? "\n(and " . ($count - 20) . " more)" : ""));
+        } else {
+            my @drop = map { "DROP INDEX " . $dbh->quote_identifier($_->{name}) }
+                       grep { $_->{name} eq 'email' } @{$tt->{indexes}};
+            layout_change($plan, "$table: email unique",
+                          "ALTER TABLE $tt->{q} " . join(', ', @drop, "ADD UNIQUE email (email)"));
+        }
+    }
+    my $users = $t{maia_users};
+    if (!layout_unique($users, 'primary_email_id')) {
+        my $shared = $dbh->selectall_arrayref(
+            "SELECT u.id, u.user_name, u.primary_email_id FROM $users->{q} u JOIN " .
+            "(SELECT primary_email_id FROM $users->{q} GROUP BY primary_email_id HAVING COUNT(*) > 1) d " .
+            "ON d.primary_email_id = u.primary_email_id ORDER BY u.primary_email_id, u.id");
+        if (@$shared) {
+            layout_shared_primary($plan, $shared);
+        } else {
+            my @drop = map { "DROP INDEX " . $dbh->quote_identifier($_->{name}) }
+                       grep { $_->{name} eq 'primary_email_idx'
+                              || (!$_->{unique} && join(',', @{$_->{cols}}) eq 'primary_email_id') }
+                       @{$users->{indexes}};
+            layout_change($plan, "maia_users: primary_email_id unique",
+                          "ALTER TABLE $users->{q} " .
+                          join(', ', @drop, "ADD UNIQUE primary_email_idx (primary_email_id)"));
+        }
+    }
+    layout_change($plan, "maia_domains: index on routing_domain",
+                  "CREATE INDEX maia_domains_idx_routing_domain ON $domains->{q} (routing_domain)")
+        if !layout_index_on($domains, 'routing_domain');
+    foreach my $column ('sender_email', 'subject', 'score') {
+        layout_change($plan, "maia_mail: index on $column",
+                      "CREATE INDEX maia_mail_idx_$column ON $mail->{q} ($column)")
+            if !layout_index_on($mail, $column);
+    }
+
+    # The version the web interface once went by.
+    my $info = $t{schema_info};
+    my ($old, $rows) = $dbh->selectrow_array("SELECT MAX(version), COUNT(*) FROM $info->{q}");
+    if (!$rows) {
+        layout_change($plan, "schema_info: version 15", "INSERT INTO $info->{q} (version) VALUES (15)");
+    } elsif ($old < 15) {
+        layout_change($plan, "schema_info: version $old to 15", "UPDATE $info->{q} SET version = 15");
+    }
+
+    my ($others) = $dbh->selectrow_array(
+        "SELECT COUNT(*) FROM information_schema.PROCESSLIST WHERE DB = DATABASE() AND ID <> CONNECTION_ID()");
+    $plan->{connections} = "Other connections to this database just now: " .
+                           (defined $others ? $others : "unknown") . ".";
+    return $plan;
+}
+
+
+# One change after the other. MySQL and MariaDB keep each as it is made, so
+# a run which stops leaves the ones before it done; the next run sees that,
+# and goes on from there.
+sub layout_upgrade_mysql($$) {
+    my ($dbh, $plan) = @_;
+
+    # Wait a minute at most for a lock, as on PostgreSQL.
+    eval { $dbh->do("SET SESSION lock_wait_timeout = 60"); };
+    eval { $dbh->do("SET SESSION innodb_lock_wait_timeout = 60"); };
+    foreach my $change (@{$plan->{changes}}) {
+        output("Doing: $change->{what}");
+        my $ok = eval {
+            foreach my $step (@{$change->{steps}}) {
+                if (ref $step) {
+                    $step->($dbh);
+                } else {
+                    $dbh->do($step);
+                }
+            }
+            1;
+        };
+        if (!$ok) {
+            output("Stopped at \"$change->{what}\": " . layout_error($@));
+            output("The changes before it are made, and kept. Once the cause is dealt with, run " .
+                   "--upgrade-layout again: it goes on from here.");
+            return 1;
+        }
+    }
+    my $after = layout_plan_mysql($dbh);
+    if (@{$after->{changes}} || @{$after->{problems}}) {
+        output("Afterwards, still to do: " .
+               join('; ', (map { $_->{what} } @{$after->{changes}}), @{$after->{problems}}));
+        return 1;
+    }
     output("Upgraded: the database has the current layout. Start the filters again.");
     return 0;
 }

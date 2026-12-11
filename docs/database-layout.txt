@@ -10,10 +10,10 @@ of that and brings it up to date:
                                       and changes nothing
     maiadbtool.pl --upgrade-layout    does it
 
-It upgrades PostgreSQL databases. The oldest database taken is one of
-Maia 1.0.2a (schema version 9). Older
-ones have to be brought to 1.0.2a first, with the upgrade.php of that
-release.
+It upgrades PostgreSQL, MySQL and MariaDB databases. It was tested with
+PostgreSQL 16 and MariaDB 10.11; MySQL itself was not tested. The oldest
+database taken is one of Maia 1.0.2a (schema version 9). Older ones have
+to be brought to 1.0.2a first, with the upgrade.php of that release.
 
 Maia used to upgrade its database from the web interface
 (php/admin/upgrade.php, schema versions 10 to 15). That upgrader is no
@@ -40,8 +40,8 @@ What the upgrade does
 Only what is missing or different is done; the check lists it.
 
 - awl: the columns signedby and lastupdate, ip widened to 40 characters,
-  count and totscore not null, and the primary key (username, email,
-  signedby, ip). On PostgreSQL, the trigger awl_stamp, which keeps
+  totscore (and on PostgreSQL count) not null, and the primary key
+  (username, email, signedby, ip). On PostgreSQL, the trigger awl_stamp, which keeps
   lastupdate current.
 - maia_domains: the columns routing_domain (filled in from domain, as the
   old upgrader did) and transport, and an index on routing_domain.
@@ -51,6 +51,9 @@ Only what is missing or different is done; the check lists it.
 - Mail and addresses become bytes: users.email, mailaddr.email,
   maia_mail.sender_email, maia_mail.envelope_to, maia_mail.contents,
   maia_tokens.data, awl.email and bayes_token.token (see below for how).
+- MySQL and MariaDB: maia_mail.subject becomes utf8mb4 where it is latin1,
+  or binary (as the old upgrader could leave it), and in a utf8 table
+  whose mail is converted, along with the mail.
 - PostgreSQL: the functions greatest_int(), least_int() and put_tokens()
   of SpamAssassin's Bayes store; sequences behind the highest id in their
   table moved on past it (the 1.0.2a schema put its first rows in with the
@@ -88,14 +91,37 @@ PostgreSQL, SQL_ASCII or LATIN1 database: the bytes are stored as they
 are, and are taken as they are. Databases in other encodings are not
 upgraded.
 
-What can not be told apart: UTF-8 mail with no character beyond U+00FF,
-such as "café", stored as characters by an old DBD::Pg, comes back as
-Latin-1 bytes. The message is still readable, with its accented letters in
-the wrong encoding. Only mail in the quarantine at the time of the upgrade
-is affected.
+MySQL and MariaDB: what a text column holds depends on its character set
+and on the character set of maiad's connection. An old client library
+talked latin1; a current one talks utf8mb4.
 
-What is not there to convert: mail an old DBD::Pg sent to a UTF8 database
-that was not valid UTF-8 was refused when it arrived, and was never stored.
+- A latin1 column filled over a latin1 connection holds the bytes as they
+  are, and is changed to a binary type in place.
+
+- A utf8 or utf8mb4 column filled over a latin1 connection holds the mail
+  one character per byte. Each value which can be latin1 is converted one
+  byte per character, which gives the bytes back.
+
+- A utf8 column filled over a utf8mb4 connection holds valid UTF-8 mail as
+  characters. A value with a character latin1 does not have can only be
+  one of these, and is converted as UTF-8, which gives its bytes back.
+
+Columns in other character sets are not upgraded. maia_mail.subject
+becomes utf8mb4 text: its bytes read as UTF-8 where they are that, and one
+character a byte otherwise, as maiad stores a subject. Values longer than
+the new column (255 bytes for sender_email and awl.email) are cut; the
+check says how many there are.
+
+What can not be told apart: UTF-8 mail with no character beyond Latin-1,
+such as "café", stored as characters (by an old DBD::Pg on PostgreSQL, or
+over a utf8mb4 connection on MySQL), comes back as Latin-1 bytes. The
+message is still readable, with its accented letters in the wrong
+encoding. Only mail in the quarantine at the time of the upgrade is
+affected.
+
+What is not there to convert: mail that was not valid UTF-8, sent to a
+database which wanted UTF-8 (by an old DBD::Pg to a UTF8 database, or over
+a utf8mb4 connection on MySQL), was refused or cut short when it arrived.
 
 Addresses are only converted when they are plain ASCII: the web interface
 wrote them as UTF-8 and maiad one character per byte, and a wrong guess
@@ -113,14 +139,14 @@ Before you start
   as writing it takes on your server. --check-layout gives each table's
   size.
 
-- Every maiad that writes to the database has to be one which stores mail
-  in bytea columns as binary. An older maiad has its inserts of mail with
-  backslashes refused by a bytea column, and answers 451. A maiad from
-  this source does it from the commit "maiad: PostgreSQL stores subjects
-  as text and mail as binary" on.
+- PostgreSQL: every maiad that writes to the database has to be one which
+  stores mail in bytea columns as binary. An older maiad has its inserts
+  of mail with backslashes refused by a bytea column, and answers 451. A
+  maiad from this source does it from the commit "maiad: PostgreSQL
+  stores subjects as text and mail as binary" on.
 
-- The web interface must read bytea columns as strings: php/maia_db.php
-  sets PDO::ATTR_STRINGIFY_FETCHES.
+- PostgreSQL: the web interface must read bytea columns as strings:
+  php/maia_db.php sets PDO::ATTR_STRINGIFY_FETCHES.
 
 
 The steps
@@ -152,6 +178,15 @@ The steps
    most for another transaction to let go of a table. The web interface
    and the cron scripts can keep running: what they do during the upgrade
    waits for it, or fails and works again afterwards.
+
+   On MySQL and MariaDB each change is kept as it is made, as those
+   databases do with changes to tables. If one fails, it stops there and
+   says why; the changes before it are made. Once the cause is dealt with,
+   run it again: it goes on from where it stopped. A column it converts
+   value by value goes into a new column, maia_upgrade_<name>, which takes
+   the old one's place in one step; one left by a run which stopped is
+   dropped and made again. Stop the web interface and the cron scripts
+   too while it runs.
 
 4. Start the filters again.
 
