@@ -187,48 +187,48 @@ function get_user_wb_rows($dbh, $user_id)
     return $rows;
 }
 
+/*
+ * The entries of the domains of this account's addresses: for each address,
+ * the domain's default account (its user name is "@" followed by the
+ * domain). The domains are worked out here rather than in SQL, where text
+ * functions such as strpos() do not take the binary (bytea) addresses of
+ * PostgreSQL's current schema: this works with addresses held as bytea,
+ * VARBINARY or text, on every database.
+ */
 function get_domain_wb_rows($dbh, $maia_user_id)
 {
-    global $logger;
+    $sth = $dbh->prepare("SELECT email FROM users WHERE maia_user_id = ?");
+    $sth->execute(array($maia_user_id));
 
-    if (substr(get_database_type($dbh), 0, 5) == "mysql") {
-      $query =<<<EOQ
-      SELECT mailaddr.email, wb, user_name
-        FROM mailaddr LEFT JOIN wblist ON mailaddr.id = wblist.sid
-             LEFT JOIN maia_users ON wblist.rid=maia_users.id
-        WHERE maia_users.user_name
-          IN (SELECT DISTINCT substring(email,locate('@',email))
-                 FROM maia_users left join users on users.maia_user_id = maia_users.id
-                     WHERE maia_users.id=?)
-        ORDER BY mailaddr.email ASC
-EOQ;
-    } else {
-      $query =<<<EOQ
-      SELECT mailaddr.email, wb, user_name
-        FROM mailaddr LEFT JOIN wblist ON mailaddr.id = wblist.sid
-             LEFT JOIN maia_users ON wblist.rid=maia_users.id
-        WHERE maia_users.user_name
-          IN (SELECT DISTINCT substr(email,strpos(email,'@'))
-                 FROM maia_users left join users on users.maia_user_id = maia_users.id
-                     WHERE maia_users.id=?)
-        ORDER BY mailaddr.email ASC
-EOQ;
+    $domains = array();
+    while ($row = $sth->fetch()) {
+        $pos = strpos($row['email'], '@');
+        if ($pos !== false) {
+            $domains[substr($row['email'], $pos)] = true;
+        }
     }
 
     $rows = array();
+    if (empty($domains)) {
+        return $rows;
+    }
 
-    $sth = $dbh->prepare($query);
-    $sth->execute(array($maia_user_id));
-    
-    if ($sth->rowcount() > 0) {
-        $count = 0;
-        while ($row = $sth->fetch())
-        {
-            $rows[$count]['email'] = $row['email'];
-            $rows[$count]['domain'] = $row['user_name'];
-            $rows[$count]['type'] = $row['wb'];
-            $count++;
-        }
+    $domains = array_keys($domains);
+    $sth = $dbh->prepare(
+        "SELECT mailaddr.email, wblist.wb, maia_users.user_name " .
+              "FROM mailaddr LEFT JOIN wblist ON mailaddr.id = wblist.sid " .
+                   "LEFT JOIN maia_users ON wblist.rid = maia_users.id " .
+              "WHERE maia_users.user_name IN (" . implode(', ', array_fill(0, count($domains), '?')) . ") " .
+        "ORDER BY mailaddr.email ASC"
+    );
+    $sth->execute($domains);
+
+    while ($row = $sth->fetch()) {
+        $rows[] = array(
+            'email' => $row['email'],
+            'domain' => $row['user_name'],
+            'type' => $row['wb']
+        );
     }
     return $rows;
 }

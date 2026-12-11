@@ -90,6 +90,7 @@ if (isset($_GET["domain"])) {
     $domain_id = trim($_GET["domain"]);
 } else {
     header("Location: admindomains.php" . $sid);
+    exit();
 }
 
     // Only administrators with rights to this domain should be here.
@@ -279,17 +280,15 @@ if (!is_admin_for_domain($uid, $domain_id)) {
               "AND maia_domain_admins.domain_id = ? " .
         "ORDER BY maia_users.user_name ASC"
     );
-    $res = $sth->prepare(array($domain_id));
+    $res = $sth->execute(array($domain_id));
 
     $admins = array();
-    if (($rowcount = $sth->rowcount()) > 0) {
-        while ($row = $sth->fetch()) {
-            $admins[] = array(
-                'id' => $row["id"],
-                'name' => $row["user_name"],
-                'var_name' => $row["user_name"]
-            );
-        }
+    while ($row = $sth->fetch()) {
+        $admins[] = array(
+            'id' => $row["id"],
+            'name' => $row["user_name"],
+            'var_name' => $row["user_name"]
+        );
     }
     $smarty->assign('admins', $admins);
 
@@ -318,19 +317,17 @@ if (!is_admin_for_domain($uid, $domain_id)) {
         $select .= "AND id NOT IN (" . $id_list . ") ";
     }
     $select .= "ORDER BY user_name ASC";
-    $sth->prepare($select);
+    $sth = $dbh->prepare($select);
     $res = $sth->execute();
 
-    if ($sth->rowcount()) {
-        $add_admins = array();
-        while ($row = $sth->fetch()) {
-            $add_admins[] = array(
-                'id' => $row["id"],
-                'name' => $row["user_name"]
-            );
-        }
-        $smarty->assign('add_admins', $add_admins);
+    $add_admins = array();
+    while ($row = $sth->fetch()) {
+        $add_admins[] = array(
+            'id' => $row["id"],
+            'name' => $row["user_name"]
+        );
     }
+    $smarty->assign('add_admins', $add_admins);
     $smarty->assign('domain_id', $domain_id);
     $smarty->display('domainsettings.tpl');
     
