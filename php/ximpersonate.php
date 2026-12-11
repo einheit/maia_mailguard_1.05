@@ -84,31 +84,11 @@ if (!is_an_administrator($uid)) {
     exit();
 }
 
-    $id = trim($_GET["id"]);
+    $id = isset($_GET["id"]) ? (int) trim($_GET["id"]) : 0;
 
-    // Make sure this administrator has the right to impersonate
-    // this specific user.
-    $privilege = false;
-
-if (is_a_domain_default_user($id)) {
-
-    $domain_id = get_domain_id(get_user_name($id));
-    $privilege = is_admin_for_domain($uid, $domain_id);
-
-} else if (!is_superadmin($uid)) {
-
-    $select = "SELECT email FROM users WHERE maia_user_id = ?";
-    $sth = $dbh->prepare($select);
-    $res = $sth->execute(array($id));
-
-    while (!$privilege && ($row = $sth->fetch())) {
-        $domain_id = get_domain_id("@" . get_domain_from_email($row["email"]));
-        $privilege = is_admin_for_domain($uid, $domain_id);
-    }
-
-} else { // superadmin gets privs
-    $privilege = true;
-}
+    // Make sure this administrator has the right to act as
+    // this specific user (maia_db/user_management.php).
+    $privilege = may_act_as($uid, $id);
 
 if ($id < 1 || !$privilege) {
     header("Location: admindex.php" . $sid);

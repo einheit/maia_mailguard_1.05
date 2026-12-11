@@ -84,6 +84,66 @@ function ok_to_impersonate($euid, $uid)
 
 
     /*
+     * may_act_as(): Returns true if user $uid may act as user $euid:
+     *               see and change $euid's settings, addresses and
+     *               allow/block list as $euid. Whether $uid may also
+     *               read $euid's mail is ok_to_impersonate()'s to say.
+     *
+     *               Everyone may act as themselves, and the superadmin
+     *               as anyone. A domain administrator may act as the
+     *               default user of a domain they administer, and as an
+     *               ordinary user with an address in one of their
+     *               domains: not as the system default user, another
+     *               administrator or the superadmin, whose login and
+     *               password the settings page would let them change.
+     *               Nobody else may act as anyone.
+     */
+function may_act_as($uid, $euid)
+{
+    global $dbh;
+
+    if ($uid < 1 || $euid < 1) {
+        return false;
+    }
+    if ($euid == $uid) {
+        return true;
+    }
+    $level = get_user_level($uid);
+    if ($level == "S") {
+        return true;
+    }
+    if ($level != "A") {
+        return false;
+    }
+
+    $sth = $dbh->prepare("SELECT user_name, user_level FROM maia_users WHERE id = ?");
+    $sth->execute(array($euid));
+    if (!($row = $sth->fetch(PDO::FETCH_ASSOC))) {
+        return false;
+    }
+    if ($row["user_name"] == "@.") {
+        return false;
+    }
+    if (substr($row["user_name"], 0, 1) == "@") {
+        return is_admin_for_domain($uid, get_domain_id($row["user_name"]));
+    }
+    if ($row["user_level"] != "U") {
+        return false;
+    }
+
+    $sth = $dbh->prepare("SELECT email FROM users WHERE maia_user_id = ?");
+    $sth->execute(array($euid));
+    while ($row = $sth->fetch(PDO::FETCH_ASSOC)) {
+        $domain_id = get_domain_id("@" . get_domain_from_email($row["email"]));
+        if (is_admin_for_domain($uid, $domain_id)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+
+    /*
      * get_user_name(): Returns the name of the specified user.  For
      *                  auto-created accounts, this will be the same
      *                  as the user's e-mail address, until the user
