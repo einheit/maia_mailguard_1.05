@@ -74,7 +74,7 @@
      */
 
     // Page subtitle
-    //$lang['banner_subtitle'] =  "Domain Mail Filter Defaults";
+    $lang['banner_subtitle'] =  "Domain Mail Filter Defaults";
 
     // Table headers
     $lang['header_domain'] =  "Domain";

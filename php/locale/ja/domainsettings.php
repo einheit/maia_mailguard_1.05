@@ -79,7 +79,7 @@
      */
 
     // Page subtitle
-    //$lang['banner_subtitle'] =  "ドメインの詳細";
+    $lang['banner_subtitle'] =  "ドメインの詳細";
 
     // Table headers
     $lang['header_domain'] =  "ドメインの詳細";
