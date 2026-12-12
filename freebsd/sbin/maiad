@@ -4556,7 +4556,8 @@ sub maia_record_tests($$$$$) {
                 $base_score = validate($row[2], '^(\-?\d+\.?\d*)$', 'si');
                 do_log(3, sprintf("Maia: [record_tests] Triggered SpamAssassin rule %s (id = %ld, score = %.3f)",
                        $test_name, $test_id, $test_score));
-                push(@rules_to_update, {id => $test_id, count => $test_count, score => $test_score});
+                push(@rules_to_update, {id => $test_id, count => $test_count, score => $test_score,
+                                        base => $base_score});
 
             } else {
 
@@ -4577,34 +4578,70 @@ sub maia_record_tests($$$$$) {
            foreach my $new_rule (@rules_to_insert) {
 	          $test_name = $new_rule->{'name'};
 	          $test_score = $new_rule->{'score'};
-              $sth->execute($test_name, $test_score)
-                      or do_log(0, sprintf("Maia: [record_tests] Couldn't execute query: %s", $dbh->errstr));
-              # The new rule's id is read back by its name. With PostgreSQL,
-              # $dbh->last_insert_id() fails here: DBD::Pg looks up the
-              # table's sequence name with a query and passes that name to a
-              # second one, and with the Taint setting maiad connects with,
-              # a value read from the database may not be passed to a query.
-              # The message was then refused for now (451) the first time a
-              # rule Maia had not seen before fired on it.
-              $test_id = 0;
-              $sth2 = $dbh->prepare_cached($select)
-                  or do_log(0, sprintf("Maia: [record_tests] Couldn't prepare query: %s", $dbh->errstr));
-              if ($sth2 && $sth2->execute($test_name)) {
-                  if (@row = $sth2->fetchrow_array()) {
-                      $test_id = validate($row[0], '^([1-9]+[0-9]*)$', 'si');
+              # maiad's processes scan side by side: another one, with a
+              # message that fired the same new rule, may have added it since
+              # it was looked up, and this insert is then refused by the
+              # unique key on rule_name. The connection raises errors, so the
+              # refusal used to fail the whole message, which was refused for
+              # now (451). The rule is there all the same, which is all that
+              # is wanted here: the refusal only counts if the rule cannot be
+              # found below.
+              #
+              # A refused insert that leaves no rule to be found is tried
+              # again, up to three more times, after a short wait. MySQL and
+              # MariaDB refuse an insert outright to break a deadlock between
+              # processes adding the same rule ("Deadlock found when trying
+              # to get lock; try restarting transaction"), and the rule is
+              # not there to be found until the process whose insert went
+              # through has finished it. Trying again at once runs into the
+              # same deadlock; a few hundredths of a second later it does
+              # not.
+              my $insert_error = '';
+              for my $attempt (1 .. 4) {
+                  $insert_error = '';
+                  eval { $sth->execute($test_name, $test_score); 1 }
+                      or $insert_error = $@ || $dbh->errstr || 'unknown error';
+                  # The new rule's id is read back by its name. With PostgreSQL,
+                  # $dbh->last_insert_id() fails here: DBD::Pg looks up the
+                  # table's sequence name with a query and passes that name to a
+                  # second one, and with the Taint setting maiad connects with,
+                  # a value read from the database may not be passed to a query.
+                  # The message was then refused for now (451) the first time a
+                  # rule Maia had not seen before fired on it.
+                  $test_id = 0;
+                  $sth2 = $dbh->prepare_cached($select)
+                      or do_log(0, sprintf("Maia: [record_tests] Couldn't prepare query: %s", $dbh->errstr));
+                  if ($sth2 && $sth2->execute($test_name)) {
+                      if (@row = $sth2->fetchrow_array()) {
+                          $test_id = validate($row[0], '^([1-9]+[0-9]*)$', 'si');
+                      }
+                      $sth2->finish;
+                  } else {
+                      do_log(0, sprintf("Maia: [record_tests] Couldn't execute query: %s", $dbh->errstr));
                   }
-                  $sth2->finish;
-              } else {
-                  do_log(0, sprintf("Maia: [record_tests] Couldn't execute query: %s", $dbh->errstr));
+                  last if $test_id || !$insert_error || $attempt == 4;
+                  (my $refusal = $insert_error) =~ s/\s+at \S+ line \d+\.?\s*\z//;
+                  do_log(2, sprintf("Maia: [record_tests] Adding SpamAssassin rule %s was refused (%s), trying again",
+                                     $test_name, $refusal));
+                  Time::HiRes::sleep(0.02 * $attempt);
               }
+              # An insert still refused then, with no rule to be found, fails
+              # the message, as it always has.
+              die $insert_error if ($insert_error && !$test_id);
               if (!$test_id) {
                   do_log(0, sprintf("Maia: [record_tests] Couldn't find the new rule %s after adding it", $test_name));
                   next;
               }
               $base_score = $test_score;
-              do_log(3, sprintf("Maia: [record_tests] Adding triggered SpamAssassin rule %s (id = %ld, score = %.3f)",
-                                 $test_name, $test_id, $test_score));
-              push(@rules_to_update, {id => $test_id, count => 0, score => $test_score});
+              if ($insert_error) {
+                  do_log(3, sprintf("Maia: [record_tests] SpamAssassin rule %s (id = %ld) was added by another maiad process meanwhile",
+                                     $test_name, $test_id));
+              } else {
+                  do_log(3, sprintf("Maia: [record_tests] Adding triggered SpamAssassin rule %s (id = %ld, score = %.3f)",
+                                     $test_name, $test_id, $test_score));
+              }
+              push(@rules_to_update, {id => $test_id, count => 0, score => $test_score,
+                                      base => $base_score});
            }
 
         }
@@ -4614,17 +4651,25 @@ sub maia_record_tests($$$$$) {
 	        $test_id = $rule->{'id'};
 	        $test_count = $rule->{'count'};
 	        $test_score = $rule->{'score'};
-            if ($test_score ne $base_score) {
-                $update = "UPDATE maia_sa_rules SET rule_count = ?, rule_score_3 = ? WHERE id = ?";
+	        $base_score = $rule->{'base'};
+            # The database adds the hit to the count it holds: a count read
+            # earlier and written back plus one would lose a hit whenever
+            # another maiad process counted the same rule in between.
+            # The score the rule had in this message is written back where
+            # it differs from the one the database holds for this rule. (Each
+            # rule was compared with the score of the last rule looked up,
+            # and as text, "3" against "3.000".)
+            if (!defined($base_score) || $test_score != $base_score) {
+                $update = "UPDATE maia_sa_rules SET rule_count = rule_count + 1, rule_score_3 = ? WHERE id = ?";
                 $sth = $dbh->prepare_cached($update)
                     or do_log(0, sprintf("Maia: [record_tests] Couldn't prepare query: %s", $dbh->errstr));
-                $sth->execute($test_count + 1, $test_score, $test_id)
+                $sth->execute($test_score, $test_id)
                     or do_log(0, sprintf("Maia: [record_tests] Couldn't execute query: %s", $dbh->errstr));
             } else {
-                $update = "UPDATE maia_sa_rules SET rule_count = ? WHERE id = ?";
+                $update = "UPDATE maia_sa_rules SET rule_count = rule_count + 1 WHERE id = ?";
                 $sth = $dbh->prepare_cached($update)
                     or do_log(0, sprintf("Maia: [record_tests] Couldn't prepare query: %s", $dbh->errstr));
-                $sth->execute($test_count + 1, $test_id)
+                $sth->execute($test_id)
                     or do_log(0, sprintf("Maia: [record_tests] Couldn't execute query: %s", $dbh->errstr));
             }
         }
