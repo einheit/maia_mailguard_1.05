@@ -210,12 +210,5 @@ function get_default_theme()
         $default_theme_id = false;
     }
 
-    if ($row = $sth->fetch(PDO::FETCH_ASSOC)) {
-      $default_theme_id = $row['theme_id'];
-      } else {
-        // ack! no default?
-        $default_theme_id = false;
-      }
-
     return $default_theme_id;
 }

@@ -112,12 +112,16 @@ if ($uid != $euid) {
 //    $phlist = array();
     $atleastone = false;
 while (($f = $d->read()) !== false) {
-    if (is_dir($theme_dir . "/" . $f) && $f != "." && $f != ".." && $f != ".svn") {
-        if(file_exists($theme_dir . "/" . $f . "/name")) {
-            $name = file_get_contents($theme_dir . "/" . $f . "/name");
-        } else {
-            $name = "N/A";
-        }
+    // A theme is a folder that holds a "name" file. Other folders are
+    // not offered.
+    if (is_dir($theme_dir . "/" . $f) && $f != "." && $f != ".." && $f != ".svn"
+        && is_file($theme_dir . "/" . $f . "/name")
+    ) {
+            $lines = preg_split('/\R/', (string) file_get_contents($theme_dir . "/" . $f . "/name"));
+            $name = trim($lines[0]);
+            if ($name == "") {
+                $name = $f;
+            }
             $dirlist[$f] = array(
                 'theme_path' => $f,
                 'theme_name' => $name

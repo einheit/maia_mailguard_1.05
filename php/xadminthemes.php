@@ -89,26 +89,54 @@ if (!is_superadmin($uid)) {
 
     // Find out which button we pushed to get here
 if (isset($_POST["install"])) {
-    $theme_path = trim($_POST['theme']);
-    if(file_exists("themes/". $theme_path)) {
-        if(file_exists("themes/" . $theme_path . "/name")) {
-            $name = file_get_contents("themes/" . $theme_path . "/name");
-        } else {
-            $name = $theme_path;
-        }
-    } else {
+    // A theme is named by its folder under themes/, and a folder is a
+    // theme if it holds a "name" file. Only the plain name of such a
+    // folder is taken, so that nothing outside themes/ can be named;
+    // 30 characters is what maia_themes holds.
+    $theme_path = "";
+    if (isset($_POST['theme']) && is_string($_POST['theme'])) {
+        $theme_path = trim($_POST['theme']);
+    }
+    if (!preg_match('/^[A-Za-z0-9_-]{1,30}$/', $theme_path) || !is_file("themes/" . $theme_path . "/name")) {
         $_SESSION['message'] = $lang['error_not_found'];
         header("Location: adminthemes.php" . $sid);
         exit;
     }
 
-    $insert = "INSERT INTO maia_themes (name, path) VALUES (?, ?)";
-    $dbh->query($insert, array($name, $theme_path));
+    // The name shown to users is the first line of the "name" file, or
+    // the folder's name if that line is empty.
+    $lines = preg_split('/\R/', (string) file_get_contents("themes/" . $theme_path . "/name"));
+    $name = trim($lines[0]);
+    $name = function_exists('mb_substr') ? mb_substr($name, 0, 30, 'UTF-8') : substr($name, 0, 30);
+    if ($name == "") {
+        $name = $theme_path;
+    }
+
+    // A folder that is installed already is not installed twice.
+    $sth = $dbh->prepare("SELECT id FROM maia_themes WHERE path = ?");
+    $sth->execute(array($theme_path));
+    if (!$sth->fetch()) {
+        $sth = $dbh->prepare("INSERT INTO maia_themes (name, path) VALUES (?, ?)");
+        $sth->execute(array($name, $theme_path));
+    }
     header("Location: adminthemes.php" . $sid);
+    exit;
 
 } elseif (isset($_POST["uninstall"])) {
-    $theme_ids = $_POST['themes'];
-    
+    // The ticked themes, as numbers. With no box ticked there is
+    // nothing to do.
+    $theme_ids = array();
+    if (isset($_POST['themes']) && is_array($_POST['themes'])) {
+        foreach ($_POST['themes'] as $id) {
+            if (is_string($id) && ctype_digit($id)) {
+                $theme_ids[] = (int) $id;
+            }
+        }
+    }
+    if (count($theme_ids) == 0) {
+        header("Location: adminthemes.php" . $sid);
+        exit;
+    }
 
     $default_theme_id = get_default_theme();
     if ($default_theme_id == false) {
@@ -119,13 +147,15 @@ if (isset($_POST["install"])) {
     }
     
     if (! in_array($default_theme_id, $theme_ids)) {
-        $update = "UPDATE maia_users SET theme_id=? WHERE theme_id=?";
-          $delete = "DELETE FROM maia_themes WHERE id=?";
+        // Accounts using a theme that goes are moved to the default one.
+        $update = $dbh->prepare("UPDATE maia_users SET theme_id=? WHERE theme_id=?");
+        $delete = $dbh->prepare("DELETE FROM maia_themes WHERE id=?");
         foreach( $theme_ids as $id )  {
-            $dbh->query($update, array($default_theme_id, $id));                
-            $dbh->query($delete, array($id));                
+            $update->execute(array($default_theme_id, $id));
+            $delete->execute(array($id));
         }
         header("Location: adminthemes.php" . $sid);
+        exit;
     } else {
         $_SESSION['message'] = $lang['error_default'];
         header("Location: adminthemes.php" . $sid);
