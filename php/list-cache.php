@@ -101,8 +101,8 @@ if (!ok_to_impersonate($euid, $uid)) {
 }
     
     // Establish which type of cache we are looking at
-if (isset($_GET["cache_type"])) {
-    $cache_type = $_GET["cache_type"];  //FIXME need to check incoming data
+if (isset($_GET["cache_type"]) && in_array($_GET["cache_type"], mail_list_types(), true)) {
+    $cache_type = $_GET["cache_type"];
 } else {
     header("Location: list-cache.php" . $msid . "cache_type=ham");
     exit;
