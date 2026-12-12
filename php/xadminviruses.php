@@ -87,88 +87,78 @@ if (!is_superadmin($uid)) {
     // Find out which button we pushed to get here
 if (isset($_POST["add"])) {
 
-    $virus = trim($_POST["virus"]);
-    $alias = trim($_POST["alias"]);
+    // One virus (the alias) is made a name of another: maiad then counts
+    // mail under that name as the other virus. Its row goes, its count
+    // and the mail recorded under it move to the other virus.
+    $virus = (isset($_POST["virus"]) && is_string($_POST["virus"])) ? trim($_POST["virus"]) : "";
+    $alias = (isset($_POST["alias"]) && is_string($_POST["alias"])) ? trim($_POST["alias"]) : "";
 
     // Make sure we're not aliasing the virus to itself
-    if ($virus <> $alias) {
+    if (ctype_digit($virus) && ctype_digit($alias) && $virus !== $alias) {
+        $sth = $dbh->prepare("SELECT virus_name, count FROM maia_viruses WHERE id = ?");
+        $sth->execute(array($alias));
+        $alias_row = $sth->fetch(PDO::FETCH_ASSOC);
+        $sth->execute(array($virus));
+        $virus_row = $sth->fetch(PDO::FETCH_ASSOC);
 
-            // Get the name of the alias
-            $select = "SELECT virus_name, count FROM maia_viruses WHERE id = ?";
-            $sth = $dbh->prepare($select, array($alias));
-            $sth->execute();
+        // Make sure the alias doesn't already exist
+        $sth = $dbh->prepare("SELECT virus_id FROM maia_virus_aliases WHERE virus_alias = ?");
+        $sth->execute(array($alias_row ? $alias_row["virus_name"] : ""));
+        $known = $sth->fetch(PDO::FETCH_ASSOC);
 
-	if ($row = $sth->fetch(PDO::FETCH_ASSOC)) {
-            $alias_name = $row["virus_name"];
-            $alias_count = $row["count"];
-        }
-
-            // Make sure the alias doesn't already exist
-            $select = "SELECT virus_id FROM maia_virus_aliases WHERE virus_alias = ?";
-            $sth = $dbh->prepare($select, array($alias_name));
-            $sth->execute();
-
-	if ($row = $sth->fetch(PDO::FETCH_ASSOC)) {
-
-            // Create the new alias
-            $insert = "INSERT INTO maia_virus_aliases (virus_id, virus_alias) VALUES (?, ?)";
-            $sth = $dbh->prepare($insert, array($virus, $alias_name));
-            $sth->execute();
-
-            // Get the received count of the actual virus
-            $select = "SELECT count FROM maia_viruses WHERE id = ?";
-            $sth2 = $dbh->prepare($select, array($virus));
-            $sth2->execute();
-
-	if ($row = $sth->fetch(PDO::FETCH_ASSOC)) {
-            $virus_count = $row2["count"];
-        }
-
-            // Add the received count from the alias to the actual virus
-            $update = "UPDATE maia_viruses SET count = ? WHERE id = ?";
-            $sth = $dbh->prepare($update, array($virus_count + $alias_count, $virus));
-            $sth->execute();
-
-            // Replace any references to the alias with virus references
-            $update = "UPDATE maia_viruses_detected SET virus_id = ? WHERE virus_id = ?";
-            $sth = $dbh->prepare($update, array($virus, $alias));
-            $sth->execute();
-
-            // Delete the 'alias' from the viruses table
-            $delete = "DELETE FROM maia_viruses WHERE id = ?";
-            $sth = $dbh->prepare($delete, array($alias));
-            $sth->execute();
-
+        if ($alias_row && $virus_row && !$known) {
+            $dbh->beginTransaction();
+            try {
+                $sth = $dbh->prepare("INSERT INTO maia_virus_aliases (virus_id, virus_alias) VALUES (?, ?)");
+                $sth->execute(array($virus, $alias_row["virus_name"]));
+                // Names that were the alias's own now name the virus.
+                $sth = $dbh->prepare("UPDATE maia_virus_aliases SET virus_id = ? WHERE virus_id = ?");
+                $sth->execute(array($virus, $alias));
+                $sth = $dbh->prepare("UPDATE maia_viruses SET count = count + ? WHERE id = ?");
+                $sth->execute(array((int) $alias_row["count"], $virus));
+                // Mail recorded under both keeps one record of the virus.
+                $sth = $dbh->prepare(
+                    "DELETE FROM maia_viruses_detected WHERE virus_id = ? " .
+                    "AND mail_id IN (SELECT mail_id FROM (SELECT mail_id FROM maia_viruses_detected WHERE virus_id = ?) AS both_names)"
+                );
+                $sth->execute(array($alias, $virus));
+                $sth = $dbh->prepare("UPDATE maia_viruses_detected SET virus_id = ? WHERE virus_id = ?");
+                $sth->execute(array($virus, $alias));
+                $sth = $dbh->prepare("DELETE FROM maia_viruses WHERE id = ?");
+                $sth->execute(array($alias));
+                $dbh->commit();
+            } catch (PDOException $e) {
+                $dbh->rollBack();
+                $logger->err("xadminviruses.php: making virus $alias an alias of $virus failed: " . $e->getMessage());
+            }
         }
     }
 
 } elseif (isset($_POST["delete"])) {
 
-    // Register the full set of POST variables.
-    foreach($_POST as $varname => $value)
-    {
-        $formVars[$varname] = trim($value);
+    // The aliases ticked: as aliases[] ("virus id:alias name"), or, as the
+    // original themes' page sends them, a field named after each alias (PHP
+    // turns its dots and spaces into underscores) whose value is its
+    // virus's id.
+    $ticked = array();
+    if (isset($_POST["aliases"]) && is_array($_POST["aliases"])) {
+        foreach ($_POST["aliases"] as $value) {
+            if (is_string($value) && preg_match('/^([0-9]+):(.+)$/s', $value, $m)) {
+                $ticked[] = $m[1] . ":" . $m[2];
+            }
+        }
     }
-
-    $select = "SELECT virus_alias, virus_id FROM maia_virus_aliases";
-    $sth = $dbh->prepare($select);
+    $sth = $dbh->prepare("SELECT virus_alias, virus_id FROM maia_virus_aliases");
     $sth->execute();
-
-    while ($row = $sth->fetch(PDO::FETCH_ASSOC)) {
-
+    $aliases = $sth->fetchAll(PDO::FETCH_ASSOC);
+    $delete = $dbh->prepare("DELETE FROM maia_virus_aliases WHERE virus_alias = ? AND virus_id = ?");
+    foreach ($aliases as $row) {
         $alias_name = $row["virus_alias"];
-        $virus_id = $row["virus_id"];
-
-        // Replace '.' with '_' to match form submission variable names
-        $alias_var_name = str_replace(".", "_", $alias_name);
-
-        if (isset($formVars[$alias_var_name]) && trim($formVars[$alias_var_name]) == $virus_id) {
-
-            // Delete the alias
-            $delete = "DELETE FROM maia_virus_aliases WHERE virus_alias = ? AND virus_id = ?";
-            $sth = $dbh->prepare($delete, array($alias_name, $virus_id));
-            $sth->execute();
-
+        $virus_id = (string) $row["virus_id"];
+        $field = str_replace(array(".", " "), "_", $alias_name);
+        $by_name = isset($_POST[$field]) && is_string($_POST[$field]) && trim($_POST[$field]) === $virus_id;
+        if ($by_name || in_array($virus_id . ":" . $alias_name, $ticked, true)) {
+            $delete->execute(array($alias_name, $virus_id));
         }
     }
 

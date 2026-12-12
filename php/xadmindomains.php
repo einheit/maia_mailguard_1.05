@@ -108,27 +108,29 @@ if (isset($_POST["adddomain"])) {
         }
     }
 
-} elseif (isset($_POST["delete"]) && isset($_POST['domains'])) {
+} elseif (isset($_POST["delete"]) && isset($_POST['domains']) && is_array($_POST['domains'])) {
 
     // Register the full set of POST variables.
+    $formVars = array();
     foreach($_POST['domains'] as $value)
     {
-        if (ctype_digit($value)) {
+        if (is_string($value) && ctype_digit($value)) {
             $formVars[] = $value;
         }
     }
 
     // Don't allow the system default (@.) to be removed
+    // (nothing to do when no domain's number came)
     $select = "SELECT domain, id " .
               "FROM maia_domains " .
               "WHERE domain <> '@.' " .
-              "AND id IN (" . implode(',', $formVars) . ")";
+              "AND id IN (" . (count($formVars) ? implode(',', $formVars) : "NULL") . ")";
     $sth = $dbh->prepare($select);
     $res = $sth->execute();
 
     while ($row = $sth->fetch()) {
         delete_domain($row["id"]);
-        if ($_POST['deleteaddresses']) {
+        if (!empty($_POST['deleteaddresses'])) {
             $result = delete_domain_addresses($row['domain']);
         }
     }

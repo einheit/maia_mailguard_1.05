@@ -84,4 +84,7 @@
     $lang['banned_header']     =  "危険添付ファイル";
     $lang['badheader_header']     =  "不正ヘッダ";
     $lang['text_search_results'] = 'Search Results';
+
+    // Shown when a new account's mail with its login name and password could not be sent. Not translated yet.
+    $lang['text_newuser_mail_failed'] = 'The account has been made, but the mail with its login name and password could not be sent: %s';
 ?>
