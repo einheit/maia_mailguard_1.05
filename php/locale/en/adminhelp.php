@@ -167,7 +167,7 @@
 
     $lang['adminhelp_administrators'] =  "<b>%s</b> lists the current administrators for this " .
                                      "domain, if any, and allows the superadministrator to " .
-                                     "revoke adminstrator privileges an an individual or " .
+                                     "revoke administrator privileges on an individual or " .
                                      "collective basis.  The superadministrator, of course, " .
                                      "can administer <i>all</i> domains, and cannot have " .
                                      "his privileges revoked (except by the manual method of " .
@@ -253,7 +253,7 @@
                                                        "cache, which is Maia's mechanism for reporting " .
                                                        "false negatives (i.e. spam that made it past " .
                                                        "the filters as non-spam by mistake).  Reporting false " .
-                                                       "negatives and \"confirming\" non-spma improves the " .
+                                                       "negatives and \"confirming\" non-spam improves the " .
                                                        "accuracy of Maia's spam filter, so you should " .
                                                        "enable this feature unless you really can't spare " .
                                                        "the extra storage for the non-spam cache.  Note that " .

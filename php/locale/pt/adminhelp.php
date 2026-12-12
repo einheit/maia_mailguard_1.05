@@ -587,6 +587,6 @@
                                   "non-spam or suspected spam, however, as these are calculated " .
                                   "directly from quarantined/cached mail items.";
 
-
-
+    // Missing from this language: in English until translated.
+    $lang['adminhelp_domain_transport'] = '<b>%s</b> displays a form to set a SMTP Transport host. If you have an SMTP server set to check the maia_domains table, it can use routing_domain and transport columns to route the email after scanning.';
 ?>

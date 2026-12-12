@@ -587,6 +587,6 @@
                                   "не спама и подозрения на спам, однако они будут считаться напрямую " .
                                   "из сообщений карантина/кеша не спама.";
 
-
-
+    // Missing from this language: in English until translated.
+    $lang['adminhelp_domain_transport'] = '<b>%s</b> displays a form to set a SMTP Transport host. If you have an SMTP server set to check the maia_domains table, it can use routing_domain and transport columns to route the email after scanning.';
 ?>

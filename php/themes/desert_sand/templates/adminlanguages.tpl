@@ -49,7 +49,7 @@
 {form action="xadminlanguages.php$sid" name="adminlanguages"}
 <div class="styledform ui-widget-content">
 <fieldset>
-<legend>{$lang.header_install_language} <a href="adminhelp.php#install_language{$sid}" target="new" class="ui-icon ui-icon-help ui-border-all"></a></legend>
+<legend>{$lang.header_install_language} <a href="adminhelp.php#install_languages{$sid}" target="new" class="ui-icon ui-icon-help ui-border-all"></a></legend>
 <ol>
 {if !$atleastone}
 <li>{$lang.text_no_uninstalled_languages}</li>

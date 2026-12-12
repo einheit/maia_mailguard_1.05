@@ -549,6 +549,17 @@
                                   "ham or suspected spam, however, as these are calculated " .
                                   "directly from quarantined/cached mail items.";
 
-
-
+    // Missing from this language: in English until translated.
+    $lang['adminhelp_domain_transport'] = '<b>%s</b> displays a form to set a SMTP Transport host. If you have an SMTP server set to check the maia_domains table, it can use routing_domain and transport columns to route the email after scanning.';
+    $lang['adminhelp_themes'] = '<b>%s</b> shows the currently activated themes.  Themes may be made unavailable to users by uninstalling them here.  Be aware that if a user is using a theme that is uninstalled, the theme used for the system default user (@.) will be set for the user.  Also, the theme used by the system default (@.) user cannot be uninstalled, as it is used for the initial login screen.  To change the login screen, simply change the theme in the system default (@.) domain settings page.';
+    $lang['adminhelp_install_themes'] = '<b>%s</b> activates themes that have been unpacked in the themes folder.';
+    $lang['adminhelp_user_virus_scanning'] = '<b>%s</b> lets you control whether users can enable or disable virus scanning.';
+    $lang['adminhelp_user_spam_filtering'] = '<b>%s</b> lets you control whether users can enable or disable spam filtering.';
+    $lang['adminhelp_user_banned_files_checking'] = '<b>%s</b> lets you control whether users can enable or disable the checking of e-mail for banned file attachments.';
+    $lang['adminhelp_user_bad_header_checking'] = '<b>%s</b> lets you control whether users can enable or disable the checking of e-mail for invalid mail headers.';
+    $lang['adminhelp_enable_address_linking'] = '<b>%s</b> lets you control whether users can link multiple e-mail addresses together under a single account.  Even if this is disabled, however, administrators can still link addresses for users from the User Administration page.';
+    $lang['adminhelp_enable_username_changes'] = '<b>%s</b> lets you control whether users can change their usernames.  This only applies when Maia\'s internal authentication is used.';
+    $lang['adminhelp_enable_privacy_invasion'] = '<b>%s</b> lets you control whether administrators can list the mail items in users\' quarantines and non-spam caches, and read their mail.  In most situations this should be disabled to respect users\' privacy, but if your organization\'s privacy policy requires that you be able to audit users\' mail, you can enable this feature.';
+    $lang['adminhelp_system_default_user_is_local'] = '<b>%s</b> determines whether the system default user (@.) should only match local e-mail addresses, or whether non-local addresses should apply as well.  If you allow the system default user to apply to non-local addresses, you\'ll catch outbound mail in this user\'s account.  Most sites will want this set to <b>Yes</b>.';
+    $lang['adminhelp_key_file'] = '<b>%s</b> specifies the file (including complete path, unless relative to your Maia installation directory) that contains the Blowfish encryption key for your site.  You can leave this field blank if you don\'t want to encrypt the mail in Maia\'s database.  To create a new key file, use the <b>generate-key.pl</b> script and save the output to a file.';
 ?>
