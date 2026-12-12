@@ -348,10 +348,27 @@
                                       "VALUES (?, ?, ?, ?, ?, ?)";
                         $sth2 = $dbh->prepare($insert)
                             or fatal(sprintf("Couldn't prepare query: %s", $dbh->errstr));
-                        $sth2->execute($rule_name, $rule_description, $default_score,
-                                       $default_score, $default_score, $default_score)
-                            or fatal(sprintf("Couldn't execute query: %s", $dbh->errstr));
-                        $rules_added++;
+                        # Another load-sa-rules.pl, such as that of a second
+                        # filter starting at the same moment, may have added
+                        # this rule since it was looked up. The rule is there
+                        # then, which is all this run wants: only one that is
+                        # still missing after a failed insert is an error.
+                        $sth2->{PrintError} = 0;
+                        if ($sth2->execute($rule_name, $rule_description, $default_score,
+                                           $default_score, $default_score, $default_score)) {
+                            $rules_added++;
+                        } else {
+                            my $error = $dbh->errstr;
+                            $sth->execute($rule_name)
+                                or fatal(sprintf("Couldn't execute query: %s", $dbh->errstr));
+                            if (my @added = $sth->fetchrow_array()) {
+                                output(sprintf("Rule added by another run meanwhile: %s", $rule_name))
+                                    if ($debug);
+                                $rules_skipped++;
+                            } else {
+                                fatal(sprintf("Couldn't execute query: %s", $error));
+                            }
+                        }
                     } else {
                         $update = "UPDATE maia_sa_rules SET rule_description = ? WHERE id = ?";
                         $sth2 = $dbh->prepare($update)
