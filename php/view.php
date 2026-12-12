@@ -106,11 +106,13 @@ if (isset($_GET['mail_id'])) {
     $id = intval($_GET["id"]);
 } else {
     header("Location: list-cache.php" . $msid . "cache_type=ham");
+    exit;
 }
-if (isset($_GET["cache_type"])) {
+if (isset($_GET["cache_type"]) && in_array(trim($_GET["cache_type"]), mail_list_types(), true)) {
     $cache_type = trim($_GET["cache_type"]);
 } else {
     header("Location: list-cache.php" . $msid . "cache_type=ham");
+    exit;
 }
 if (isset($_GET["type"])) {//DGM FIXME is this needed?
     $type = trim($_GET["type"]);

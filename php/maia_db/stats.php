@@ -294,6 +294,17 @@ function count_cache_items($euid)
 
 
     /*
+     * mail_list_types(): The names of the mail lists, as used in the
+     *                    cache_type parameter of list-cache.php and
+     *                    view.php.
+     */
+function mail_list_types()
+{
+    return array("ham", "spam", "virus", "attachment", "header");
+}
+
+
+    /*
      * count_total_mail(): Returns the total number of mail items received
      *                     by the specified user, or by all users if $user_id == 0.
      */
