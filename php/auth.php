@@ -94,9 +94,13 @@ function auth_external($user, $pass)
         return false;      // ticket #335
     }
     global $auth_external;
-    $safe_user=escapeshellcmd($user);
-    $safe_pass=escapeshellcmd($pass);
-    system("$auth_external \"$safe_user\" \"$safe_pass\"", $retval);
+    // Each one argument, as it is: escapeshellcmd() inside double quotes put
+    // a backslash in front of characters such as & ; ( ) in a password, and
+    // let a password with a pair of double quotes in it split into more
+    // arguments.
+    $safe_user = escapeshellarg($user);
+    $safe_pass = escapeshellarg($pass);
+    system("$auth_external $safe_user $safe_pass", $retval);
     if ($retval == 0) {
           return true;
     } else {
