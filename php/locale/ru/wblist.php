@@ -97,4 +97,26 @@
     $lang['header_whitelist'] =  "Белый список";
     $lang['header_blacklist'] =  "Черный список";
     $lang['header_remove'] =  "Удалить";
+
+    // The words of this page's buttons, from this language's own names
+    // for the two lists and for removing a rule.
+    $lang['text_allow'] = $lang['header_whitelist'];
+    $lang['text_allowed'] = $lang['header_whitelist'];
+    $lang['text_allow_address'] = $lang['header_whitelist'];
+    $lang['text_block'] = $lang['header_blacklist'];
+    $lang['text_blocked'] = $lang['header_blacklist'];
+    $lang['text_block_address'] = $lang['header_blacklist'];
+    $lang['text_remove'] = $lang['header_remove'];
+    $lang['text_remove_rule'] = $lang['header_remove'];
+
+    // Not translated yet.
+    $lang['text_wb_bypass'] = "Add filtering exception for address:";
+    $lang['text_wb_bypass_list'] = "The following addresses are always:";
+    $lang['text_enter_address'] = "Please enter an address first.";
+    $lang['text_submit_by_click'] = "Please submit the form by clicking one of 'Allow' or 'Block'";
+    $lang['text_blocked_by_domain'] = 'The following addresses have been set by your domain administrator.';
+    $lang['text_blocked_by_system'] = 'The following addresses have been set by your system administrator.';
+    $lang['header_domain'] = "Domain";
+    $lang['text_wblist_error'] = "There was an error updating your Allow/Block settings.";
+    $lang['text_wb_deleted'] = 'The address rule has been removed and will be filtered normally.';
 ?>
