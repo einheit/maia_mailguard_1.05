@@ -228,11 +228,10 @@ if (isset($_GET["token"])
     } elseif ($auth_method == "pop3" && empty($routing_domain)) {
         $user_name = get_user_from_email($address);
     } elseif ($auth_method == "external") {
-         $user_name = ereg_replace('@.*$', '', $user_name);
-         // FIXME there has to be a better way to do this. It implements the
-         // assumption (valid here) that the LHS of all addresses that need to
-         // be authenticated against is the user name.  But some things just didn't
-         // work right until I added this code.
+         // The external program is given the local part of the address
+         // as the user name. (ereg_replace(), which did this, is gone
+         // since PHP 7, and every such login failed.)
+         $user_name = preg_replace('/@.*$/', '', $user_name);
     }
 
        list($authenticated, $email) = auth($user_name, $pwd, $address, $nt_domain);
