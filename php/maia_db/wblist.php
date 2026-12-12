@@ -174,10 +174,13 @@ function add_address_to_wb_list($user_id, $addr, $wb)
     }
 
     $addr = fix_address($addr);
-    $addr_id = get_address_id($addr);
+    // A whole domain is stored as "*@domain". It is given that form before
+    // it is looked up: looked up as "@domain" it was never found, and
+    // adding a domain that was already there stopped with a database error.
     if (substr($addr, 0, 1) == '@') {
         $addr = "*" . $addr;
     }
+    $addr_id = get_address_id($addr);
     if ($addr_id == 0) {
         $addr_id = add_address($addr);
         add_wb_entry($user_id, $addr_id, $wb);
