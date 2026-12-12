@@ -100,7 +100,11 @@ function auth_external($user, $pass)
     // arguments.
     $safe_user = escapeshellarg($user);
     $safe_pass = escapeshellarg($pass);
-    system("$auth_external $safe_user $safe_pass", $retval);
+    // exec(), not system(): what the program prints is kept from the
+    // browser. system() sent it ahead of the login page's redirect, which
+    // it could then no longer send, and showed it to whoever logged in.
+    $output = array();
+    exec("$auth_external $safe_user $safe_pass", $output, $retval);
     if ($retval == 0) {
           return true;
     } else {
