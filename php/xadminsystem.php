@@ -84,155 +84,100 @@ if (!is_superadmin($uid)) {
     exit();
 }
 
-foreach($_POST as $varname => $value)
-{
-    $formVars[$varname] = trim($value);
+    require_once "display.php";
+    $display_language = get_display_language($euid);
+    require_once "./locale/$display_language/adminsystem.php";
+
+    // What each setting may hold. A setting the form did not send keeps
+    // its value. If anything sent is wrong, nothing is saved: the page is
+    // shown again with what was entered, and says which settings are
+    // wrong (a value the database would refuse used to stop the page with
+    // an error, and save nothing).
+    $yes_no = array("enable_user_autocreation", "enable_false_negative_management",
+                    "enable_stats_tracking", "enable_virus_scanning", "enable_spam_filtering",
+                    "enable_banned_files_checking", "enable_bad_header_checking", "enable_charts",
+                    "enable_spamtraps", "enable_address_linking", "enable_privacy_invasion",
+                    "enable_username_changes", "system_default_user_is_local",
+                    "user_virus_scanning", "user_spam_filtering", "user_banned_files_checking",
+                    "user_bad_header_checking", "use_icons", "use_logo");
+    // whole numbers: lowest and highest
+    $numbers = array("size_limit" => array(0, 2147483647),
+                     "expiry_period" => array(0, 2147483647),
+                     "ham_cache_expiry_period" => array(0, 2147483647),
+                     "reminder_threshold_count" => array(0, 2147483647),
+                     "reminder_threshold_size" => array(0, 2147483647),
+                     "smtp_port" => array(1, 65535));
+    // text: longest
+    $texts = array("admin_email" => 255, "smtp_server" => 255, "key_file" => 255,
+                   "reminder_template_file" => 255, "reminder_login_url" => 255,
+                   "currency_label" => 15, "banner_title" => 255, "logo_url" => 255,
+                   "logo_file" => 255, "logo_alt_text" => 255, "virus_info_url" => 255,
+                   "chart_ham_colour" => 32, "chart_spam_colour" => 32, "chart_virus_colour" => 32,
+                   "chart_fp_colour" => 32, "chart_fn_colour" => 32,
+                   "chart_suspected_ham_colour" => 32, "chart_suspected_spam_colour" => 32,
+                   "chart_wl_colour" => 32, "chart_bl_colour" => 32,
+                   "chart_background_colour" => 32, "chart_font_colour" => 32);
+    $choices = array("oversize_policy" => array("P", "B"),
+                     "virus_lookup" => array("", "fprot", "fsecure", "fsecurejp", "google",
+                                             "mcafee", "nod32", "norman", "sophos", "symantec", "trend"));
+    // only where Maia keeps its own passwords
+if ($auth_method == "internal") {
+    $yes_no[] = "internal_auth";
+    $texts["newuser_template_file"] = 255;
 }
 
-    $sthu = $dbh->prepare(
-        "UPDATE maia_config SET enable_user_autocreation = ?, " .
-                                     "enable_false_negative_management = ?, " .
-                                     "enable_stats_tracking = ?, " .
-                                     "enable_virus_scanning = ?, " .
-                                     "enable_spam_filtering = ?, " .
-                                     "enable_banned_files_checking = ?, " .
-                                     "enable_bad_header_checking = ?, " .
-                                     "enable_charts = ?, " .
-                                     "enable_spamtraps = ?, " .
-        //                                     "enable_stats_reporting = ?, " .
-                                     "enable_address_linking = ?, " .
-                                     "enable_privacy_invasion = ?, " .
-                                     "enable_username_changes = ?, " .
-                                     "system_default_user_is_local = ?, " .
-                                     "user_virus_scanning = ?, " .
-                                     "user_spam_filtering = ?, " .
-                                     "user_banned_files_checking = ?, " .
-                                     "user_bad_header_checking = ?, " .
-                                     "size_limit = ?, " .
-                                     "oversize_policy = ?, " .
-                                     "admin_email = ?, " .
-                                     "expiry_period = ?, " .
-                                     "ham_cache_expiry_period = ?, " .
-                                     "reminder_threshold_count = ?, " .
-                                     "reminder_threshold_size = ?, " .
-                                     "reminder_template_file = ?, " .
-                                     "reminder_login_url = ?, " .
-                                     "smtp_server = ?, " .
-                                     "smtp_port = ?, " .
-                                     "key_file = ?, " .
-                                     "currency_label = ?, " .
-                                     "bandwidth_cost = ?, " .
-                                     "chart_ham_colour = ?, " .
-                                     "chart_spam_colour = ?, " .
-                                     "chart_virus_colour = ?, " .
-                                     "chart_fp_colour = ?, " .
-                                     "chart_fn_colour = ?, " .
-                                     "chart_suspected_ham_colour = ?, " .
-                                     "chart_suspected_spam_colour = ?, " .
-                                     "chart_wl_colour = ?, " .
-                                     "chart_bl_colour = ?, " .
-                                     "chart_background_colour = ?, " .
-                                     "chart_font_colour = ?, " .
-        //                                   "chart_autogeneration_interval = ?, " .
-                                     "banner_title = ?, " .
-                                     "use_icons = ?, " .
-                                     "use_logo = ?, " .
-                                     "logo_url = ?, " .
-                                     "logo_file = ?, " .
-                                     "logo_alt_text = ?, " .
-                                     "virus_info_url = ?, " .
-                                     "virus_lookup = ? " .
-                                     // "primary_report_server = ?, " .
-                                     // "primary_report_port = ?, " .
-                                     // "secondary_report_server = ?, " .
-                                     // "secondary_report_port = ?, " .
-                                     // "reporter_sitename = ?, " .
-                                     // "reporter_username = ?, " .
-                                     // "reporter_password = ? " .
-        "WHERE id = 0"
-    );
-    $sthu->execute(
-        array($formVars["enable_user_autocreation"],
-                               $formVars["enable_false_negative_management"],
-                               $formVars["enable_stats_tracking"],
-                               $formVars["enable_virus_scanning"],
-                               $formVars["enable_spam_filtering"],
-                               $formVars["enable_banned_files_checking"],
-                               $formVars["enable_bad_header_checking"],
-                               $formVars["enable_charts"],
-                               $formVars["enable_spamtraps"],
-        //                               $formVars["enable_stats_reporting"],
-                               $formVars["enable_address_linking"],
-                               $formVars["enable_privacy_invasion"],
-                               $formVars["enable_username_changes"],
-                               $formVars["system_default_user_is_local"],
-                               $formVars["user_virus_scanning"],
-                               $formVars["user_spam_filtering"],
-                               $formVars["user_banned_files_checking"],
-                               $formVars["user_bad_header_checking"],
-                               $formVars["size_limit"],
-                               $formVars["oversize_policy"],
-                               $formVars["admin_email"],
-                               $formVars["expiry_period"],
-                               $formVars["ham_cache_expiry_period"],
-                               $formVars["reminder_threshold_count"],
-                               $formVars["reminder_threshold_size"],
-                               $formVars["reminder_template_file"],
-                               $formVars["reminder_login_url"],
-                               strtolower($formVars["smtp_server"]),
-                               $formVars["smtp_port"],
-                               $formVars["key_file"],
-                               $formVars["currency_label"],
-                               $formVars["bandwidth_cost"],
-                               $formVars["chart_ham_colour"],
-                               $formVars["chart_spam_colour"],
-                               $formVars["chart_virus_colour"],
-                               $formVars["chart_fp_colour"],
-                               $formVars["chart_fn_colour"],
-                               $formVars["chart_suspected_ham_colour"],
-                               $formVars["chart_suspected_spam_colour"],
-                               $formVars["chart_wl_colour"],
-                               $formVars["chart_bl_colour"],
-                               $formVars["chart_background_colour"],
-                               $formVars["chart_font_colour"],
-        //                               $formVars["chart_autogeneration_interval"],
-                               $formVars["banner_title"],
-                               $formVars["use_icons"],
-                               $formVars["use_logo"],
-                               $formVars["logo_url"],
-                               $formVars["logo_file"],
-                               $formVars["logo_alt_text"],
-                               $formVars["virus_info_url"],
-                               $formVars["virus_lookup"]
-                               // strtolower($formVars["primary_report_server"]),
-                               // $formVars["primary_report_port"],
-                               // strtolower($formVars["secondary_report_server"]),
-                               // $formVars["secondary_report_port"],
-                               // $formVars["reporter_sitename"],
-                               // strtolower($formVars["reporter_username"]),
-                               // $formVars["reporter_password"]
-        )
-    );
-    // if (PEAR::isError($sthu)) {  
-    if ((new PEAR)->isError($sthu)) {  
-        die($sthu->getMessage());  
-    } 
-
-    if ($auth_method == "internal") {
-        $sthu = $dbh->prepare(
-            "UPDATE maia_config SET internal_auth = ?, " .
-                                         "newuser_template_file = ? " .
-            "WHERE id = 0"
-        );
-        $sthu->execute(
-            array($formVars["internal_auth"],
-            $formVars["newuser_template_file"])
-        );
-        // if (PEAR::isError($sthu)) {  
-        if ((new PEAR)->isError($sthu)) {  
-            die($sthu->getMessage());  
-        }
+    $form = array();
+    $invalid = array();
+    $columns = array();
+    $values = array();
+foreach ($_POST as $name => $value) {
+    if (!is_string($value)) {
+        continue;
     }
+    $value = trim($value);
+    if (in_array($name, $yes_no, true)) {
+        $ok = ($value === "Y" || $value === "N");
+    } elseif (isset($numbers[$name])) {
+        $ok = ctype_digit($value) && strlen($value) <= 10
+              && (int)$value >= $numbers[$name][0] && (int)$value <= $numbers[$name][1];
+        if ($ok) {
+            $value = (string)(int)$value;
+        }
+    } elseif ($name == "bandwidth_cost") {
+        $ok = (preg_match('/^[0-9]{1,12}([.][0-9]*)?$/', $value) === 1);
+    } elseif (isset($texts[$name])) {
+        $ok = (mb_strlen($value, "UTF-8") <= $texts[$name]);
+        if ($name == "smtp_server") {
+            $value = strtolower($value);
+        }
+    } elseif (isset($choices[$name])) {
+        $ok = in_array($value, $choices[$name], true);
+    } else {
+        continue;   // not a setting saved here
+    }
+    $form[$name] = $value;
+    if ($ok) {
+        $columns[] = $name . " = ?";
+        $values[] = $value;
+    } else {
+        $invalid[] = $name;
+    }
+}
+
+if (count($invalid) > 0) {
+    // The labels of the wrong fields, without their ':' or '?'.
+    $labels = array();
+    foreach ($invalid as $name) {
+        $labels[] = isset($lang["text_" . $name]) ? rtrim($lang["text_" . $name], " :?") : $name;
+    }
+    $_SESSION["adminsystem_form"] = $form;
+    $_SESSION["adminsystem_invalid"] = $invalid;
+    $_SESSION["message"] = sprintf($lang["text_system_not_saved"], implode("; ", $labels));
+} elseif (count($columns) > 0) {
+    $sthu = $dbh->prepare("UPDATE maia_config SET " . implode(", ", $columns) . " WHERE id = 0");
+    $sthu->execute($values);
+    $_SESSION["message"] = $lang["text_system_saved"];
+}
 
     // Return to the system administration page
     header("Location: adminsystem.php" . $sid);

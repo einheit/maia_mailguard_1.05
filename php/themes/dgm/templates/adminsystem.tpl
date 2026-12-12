@@ -4,6 +4,17 @@
 
 {capture assign="maincontent"}{* capture text to insert into page wrapper at bottom *}
 <form method="post" action="xadminsystem.php{$sid}" name="adminsystem">
+	{if $message}
+	<div align="center">
+	<table border="0" cellspacing="2" cellpadding="2">
+	<tr>
+	<td class="messagebox" align="center">
+	{$message}
+	</td>
+	</tr>
+	</table>
+	</div><br>
+	{/if}
 <div class="config_table panel1 outy">
  <div class="config_header panel2 outy">{$lang.header_system_menu}</div>
 	
