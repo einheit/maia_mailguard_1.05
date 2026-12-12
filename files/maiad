@@ -4631,17 +4631,20 @@ sub maia_record_tests($$$$$) {
 	        $test_id = $rule->{'id'};
 	        $test_count = $rule->{'count'};
 	        $test_score = $rule->{'score'};
+            # The database adds the hit to the count it holds: a count read
+            # earlier and written back plus one would lose a hit whenever
+            # another maiad process counted the same rule in between.
             if ($test_score ne $base_score) {
-                $update = "UPDATE maia_sa_rules SET rule_count = ?, rule_score_3 = ? WHERE id = ?";
+                $update = "UPDATE maia_sa_rules SET rule_count = rule_count + 1, rule_score_3 = ? WHERE id = ?";
                 $sth = $dbh->prepare_cached($update)
                     or do_log(0, sprintf("Maia: [record_tests] Couldn't prepare query: %s", $dbh->errstr));
-                $sth->execute($test_count + 1, $test_score, $test_id)
+                $sth->execute($test_score, $test_id)
                     or do_log(0, sprintf("Maia: [record_tests] Couldn't execute query: %s", $dbh->errstr));
             } else {
-                $update = "UPDATE maia_sa_rules SET rule_count = ? WHERE id = ?";
+                $update = "UPDATE maia_sa_rules SET rule_count = rule_count + 1 WHERE id = ?";
                 $sth = $dbh->prepare_cached($update)
                     or do_log(0, sprintf("Maia: [record_tests] Couldn't prepare query: %s", $dbh->errstr));
-                $sth->execute($test_count + 1, $test_id)
+                $sth->execute($test_id)
                     or do_log(0, sprintf("Maia: [record_tests] Couldn't execute query: %s", $dbh->errstr));
             }
         }
