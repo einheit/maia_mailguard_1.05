@@ -33,6 +33,11 @@ database has the current layout afterwards, and 1 otherwise.
 The current maiad and web interface expect the current layout. Upgrade the
 database before you start them on it.
 
+The layout is about the tables. Whether their rows still point at each
+other (an address at its account, an account at its primary address) is
+checked by maiadbtool.pl --check-data, once the layout is current: see
+database-corruption.txt.
+
 
 What the upgrade does
 ---------------------

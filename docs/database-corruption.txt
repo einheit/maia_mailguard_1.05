@@ -1,23 +1,148 @@
-In some installs everything seemed to work except for the ability of users to
-log in (typically the user created by internal-init.php, but changing the 
-password with a mysql statement didn't work either, nor did copying an
-encrypted password field from the same user on an identical machine where
-maia mailguard was working normally.
+Rows that point at nothing, and the "case mixup" login error
+=============================================================
 
-The error was of the form:
+Maia's tables point at each other by id:
 
-Login for user failed. ( Possible case mixup rejected. Ask your system administrator about upper/lower case issues. )
+- an address (a row of users) belongs to an account (maia_users) through
+  users.maia_user_id, and takes its settings from a policy through
+  users.policy_id;
+- an account has a primary address, maia_users.primary_email_id: the one
+  it is known by, and with internal authentication the one it logs in as;
+- the allow/block list (wblist.rid), domain administrators
+  (maia_domain_admins.admin_id), statistics (maia_stats and
+  maia_stats_history, user_id) and the quarantine and cache
+  (maia_mail_recipients.recipient_id) point at accounts.
 
-Many things were tried, to no effect, dropping indexes per 
-  http://comments.gmane.org/gmane.mail.virus.maiamailguard/15106
-etc -
+Nothing in the database keeps these ids valid: the schema has no foreign
+keys. The web interface and maiadbtool.pl keep them valid when they add,
+link or delete accounts and addresses. A row deleted or changed by hand can
+leave others pointing at rows that no longer exist.
 
-A quick and dirty solution was found:
-drop the maia database, recreate it with the maia-mysql.sql file, and
-run internal-init.php: success.
 
-The reason it happened was that the user created with intrnal-init.php was
-deleted from the maia_users table, damaging the integrity of the schema. 
-If a user must be removed, use maiadbtool.pl, which will maintain the
-integrity of the database. 
+What it looks like
+------------------
 
+The best-known sign is a login that fails with:
+
+    Login for user ... failed. ( Possible case mixup rejected. Ask your
+    system administrator about upper/lower case issues. )
+
+The message blames upper and lower case, but what the login found is that
+the address it logged in with belongs to a different account than the one
+with that login name. It usually happens like this:
+
+1. An account is deleted by hand, with DELETE FROM maia_users. Its address
+   stays in users, pointing at the deleted account's id. Logging in now
+   fails with "Login for user ... failed."
+2. The account is added again by hand, with the same name and password. It
+   gets a new id, and the address still points at the old one. Logging in
+   now fails with the "case mixup" message.
+
+A new password does not help, nor does one copied from a working
+installation: the password is right, the rows are not. There is no need to
+drop the database and start again either.
+
+An account whose primary address belongs to another account fails the same
+way, or with "Attempted login by linked account rejected".
+
+
+Checking and repairing
+----------------------
+
+    maiadbtool.pl --check-data     lists what is wrong and what the repair
+                                   would do, and changes nothing
+    maiadbtool.pl --repair-data    makes the repairs
+
+Both need the current database layout: run maiadbtool.pl --check-layout
+first (see database-layout.txt).
+
+--check-data ends with exit status 0 when there is nothing to repair, 2 when
+there are repairs to make and nothing for a person, and 1 when something is
+left for a person (or the database could not be checked). --repair-data
+ends with 0 when everything is in order afterwards, and 1 otherwise.
+
+Back up the database before repairing. Stop maiad, the web interface and
+the Maia scripts which use the database while the repair runs: it removes
+rows nothing points at, and a row added at that moment could look like one.
+
+The repair runs in one transaction. It names each change as it makes it,
+then checks again before keeping them. If anything goes wrong, nothing is
+changed. What it leaves for a person is listed with the SQL statements or
+maiadbtool.pl commands for each choice; run --repair-data again after
+making one.
+
+
+What the repair does
+--------------------
+
+- An address whose account no longer exists is given to the account that
+  has it as its primary address, or else to the account named after it:
+  the account was deleted by hand and added again. Without such an account,
+  the address is removed, with its policy if no other address uses it: it
+  is what was left of an account deleted by hand.
+- An account which owns no address and holds nothing else (no quarantined
+  or cached mail, no allow/block list entries, no administrator rights) is
+  removed. It can neither receive mail nor log in.
+- An account whose primary address no longer exists, or belongs to another
+  account, gets one of its own addresses as its primary address, the one it
+  is named after first.
+- An address whose policy no longer exists gets back the policy named
+  after it, if no other address uses it (it holds the address's own
+  settings). Otherwise it gets a new policy, made from the defaults of its
+  domain or of the system, as when an address is added.
+- Rows which point at accounts, sender addresses or domains that no longer
+  exist are removed: allow/block list entries, domain administrator rows,
+  statistics, statistics history, and references to quarantined or cached
+  mail. Mail left with no recipient is removed by expire-quarantine-cache.pl,
+  as it is every night.
+- Policies named after an address and used by no address are removed. The
+  policies of domains (named @domain) and the system's (Default) are kept,
+  used or not: new addresses take their settings from them.
+
+
+What it leaves for a person
+---------------------------
+
+- An account named after an address that belongs to another account, while
+  owning addresses of its own. With internal authentication it logs in with
+  its primary address and works. Where the address is what logs in (POP3,
+  IMAP or external authentication), logging in as it is refused. Either
+  rename the account to its own primary address, or give it the address.
+- An account which owns no address but holds mail, allow/block list
+  entries or administrator rights. Give it its address back with
+  maiadbtool.pl --link-address, or remove it in the web interface (the
+  superadmin's Admin > Users lists every account).
+- An address whose account no longer exists, when one account has it as
+  its primary address and another is named after it. Give it to one of
+  them.
+- A domain's default account (@domain) or the system's (@.) whose rows are
+  missing. Restore them from a backup.
+
+To rename an account, change maia_users.user_name. Nothing else points at
+the name, so this is safe, and it is the only way: users can not change it
+themselves.
+
+
+What it does not look at
+------------------------
+
+- Mail with no recipient, and references to mail that no longer exists:
+  expire-quarantine-cache.pl removes them every night.
+- The layout of the tables: maiadbtool.pl --check-layout.
+
+
+Removing accounts, and new passwords
+------------------------------------
+
+Do not delete rows by hand. Instead:
+
+- In the web interface, under Admin > Users, find the account and use
+  Delete Users. That removes the account, its addresses, and what points
+  at it, except its statistics history; --repair-data removes that.
+- maiadbtool.pl --delete-address address removes an address. When it is
+  its account's primary address, the account goes too, with everything
+  that points at it; if the account owns other addresses, add
+  --delete-dependent-addresses to remove them along with it.
+- maiadbtool.pl --reset-password address mails the account a new
+  password. It needs internal authentication, with "Auto-issue passwords to
+  new accounts?" turned on under System Configuration.
