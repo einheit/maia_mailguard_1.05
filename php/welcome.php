@@ -224,16 +224,26 @@ if ($rows > 1) {
     $protection_mode = "custom";
 } elseif ($rows == 1) {
     $result = $sth->fetch(PDO::FETCH_ASSOC);
-    if (implode(',', $result) == implode(',', $protection['off'])) {
-        $protection_mode = 'off';        
-    } elseif (implode(',', $result) == implode(',', $protection['low'])) {
-        $protection_mode = 'low';        
-    } elseif(implode(',', $result) == implode(',', $protection['medium'])) {
-        $protection_mode = 'medium';        
-    } elseif(implode(',', $result) == implode(',', $protection['high'])) {
-        $protection_mode = 'high';        
-    } else {
-        $protection_mode = 'custom';
+    // The account's settings are one of the preset levels if every value
+    // is the same, numbers compared as numbers: PostgreSQL gives a level
+    // as "5.000" where MySQL gives "5", and as text those never matched a
+    // preset, so the level always showed as custom there.
+    $protection_mode = 'custom';
+    foreach (array('off', 'low', 'medium', 'high') as $level) {
+        $preset = array_values($protection[$level]);
+        $stored = array_values($result);
+        $same = (count($preset) == count($stored));
+        for ($i = 0; $same && $i < count($preset); $i++) {
+            if (is_numeric($preset[$i]) && is_numeric($stored[$i])) {
+                $same = ((float) $preset[$i] == (float) $stored[$i]);
+            } else {
+                $same = ((string) $preset[$i] === (string) $stored[$i]);
+            }
+        }
+        if ($same) {
+            $protection_mode = $level;
+            break;
+        }
     }
 } else { 
     //ERROR?
