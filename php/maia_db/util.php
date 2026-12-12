@@ -212,3 +212,22 @@ function get_default_theme()
 
     return $default_theme_id;
 }
+
+
+    /*
+     * language_or_default(): $code if it names a language Maia has (two
+     *                        letters with a folder under locale/), else
+     *                        the default display language. For a language
+     *                        asked for in a page's address, whose files the
+     *                        page then loads.
+     */
+function language_or_default($code)
+{
+    global $default_display_language;
+
+    $code = is_string($code) ? strtolower(trim($code)) : "";
+    if (preg_match('/^[a-z]{2}$/', $code) && is_file(dirname(__FILE__) . "/../locale/" . $code . "/display.php")) {
+        return $code;
+    }
+    return $default_display_language;
+}

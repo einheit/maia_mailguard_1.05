@@ -90,11 +90,13 @@ if (isset($_GET["super"])) {
 
    // Determine the initial language preference,
    // either from default or from manually selected link
-if (isset($_GET["lang"]) && strlen($_GET["lang"]) == 2 ) {
-    $display_language = trim($_GET["lang"]);
+   // (only a language Maia has: any other code made the page stop with an
+   // error when it loaded that language's files)
+if (isset($_GET["lang"]) && language_or_default($_GET["lang"]) == strtolower(trim($_GET["lang"]))) {
+    $display_language = language_or_default($_GET["lang"]);
     $display_language_is_default = false;
-} elseif (isset($_GET["prevlang"]) && strlen($_GET["prevlang"]) == 2) {
-    $display_language = trim($_GET["prevlang"]);
+} elseif (isset($_GET["prevlang"]) && language_or_default($_GET["prevlang"]) == strtolower(trim($_GET["prevlang"]))) {
+    $display_language = language_or_default($_GET["prevlang"]);
     $display_language_is_default = true;
 } else {
     $display_language = $default_display_language;

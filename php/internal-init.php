@@ -86,11 +86,9 @@
     $sid = ""; 
 
     // Determine the user's language preference
-if (isset($_GET["lang"]) && strlen($_GET["lang"]) == 2 ) {
-    $display_language = trim($_GET["lang"]);
-} else {
-    $display_language = $default_display_language;
-}
+    // (only a language Maia has: any other code made the page stop with an
+    // error when it loaded that language's files)
+    $display_language = language_or_default(isset($_GET["lang"]) ? $_GET["lang"] : "");
     require_once "./locale/$display_language/db.php";
     require_once "./locale/$display_language/display.php";
     require_once "./locale/$display_language/smtp.php";
