@@ -104,6 +104,7 @@ if (isset($_POST["button_add"])) {
 
     $button = "add";
     $succeeded = false;
+    $smarty->assign("mail_failed", false);
         
     if (isset($_POST["new_email"])) {
 
@@ -173,16 +174,24 @@ if (isset($_POST["button_add"])) {
                         }
 
                         if ($issue_password) {
-                            $fh = fopen($template_file, "r");
-                            $body = fread($fh, filesize($template_file));
-                            fclose($fh);
-                            $body = preg_replace("/%%ADMINEMAIL%%/", $admin_email, $body);
-                            $body = preg_replace("/%%LOGIN%%/", $username, $body);
-                            $body = preg_replace("/%%PASSWORD%%/", $password, $body);
-                            $body = preg_replace("/%%LOGINURL%%/", $login_url, $body);
-                            $result = smtp_send($admin_email, $new_email, $body);
-                            $succeeded = (strncmp($result, "2", 1) == 0) ;
+                            // The account is made either way; if the mail with its login
+                            // name and password cannot be sent, say so beside "added".
+                            $body = is_readable($template_file) ? file_get_contents($template_file) : false;
+                            if ($body === false) {
+                                $result = "550 cannot read " . $template_file;
+                            } else {
+                                $body = str_replace("%%ADMINEMAIL%%", $admin_email, $body);
+                                $body = str_replace("%%LOGIN%%", $username, $body);
+                                $body = str_replace("%%PASSWORD%%", $password, $body);
+                                $body = str_replace("%%LOGINURL%%", $login_url, $body);
+                                $result = smtp_send($admin_email, $new_email, $body);
+                            }
                             $smarty->assign('smtp_result', $result);
+                            if (strncmp($result, "2", 1) != 0) {
+                                $logger->err("New account " . $username . ": login mail not sent: " . trim($result));
+                                $lang['text_newuser_mail_failed'] = sprintf($lang['text_newuser_mail_failed'], trim($result));
+                                $smarty->assign('mail_failed', true);
+                            }
                         }
                     }
                 } else {
@@ -281,8 +290,10 @@ if (isset($_POST["button_add"])) {
         $smarty->assign('lookup', 1);
             
         $lookup = trim($_POST["lookup"]);
-        $lookup = str_replace("*", ".*", $lookup);
-        $lookup = "/^" . $lookup . "$/";
+        // "*" stands for anything; every other character stands for
+        // itself. (It went into the regular expression as typed, so "."
+        // matched any character and "/" or "(" broke the search.)
+        $lookup = "/^" . str_replace("\\*", ".*", preg_quote($lookup, "/")) . "$/";
 
         $domain_name = array();
         $user = array();

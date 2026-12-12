@@ -18,13 +18,13 @@
 {foreach from=$viruses key=key item=row}
 <tr>
 <td class="virusbody" align="center">
-<input type="checkbox" name="{$row.virus_alias}" value="{$row.virus_id}">
+<input type="checkbox" name="{$row.virus_alias|escape:"html":"UTF-8"}" value="{$row.virus_id}">
 </td>
 <td class="virusbody" align="center">
-{$row.virus_alias}
+{$row.virus_alias|escape:"html":"UTF-8"}
 </td>
 <td class="virusbody" align="center">
-{$row.virus_name}
+{$row.virus_name|escape:"html":"UTF-8"}
 </td>
 </tr>
 {/foreach}
@@ -60,13 +60,13 @@
 {$lang.text_make}
 <select name="alias">
 {foreach from=$rows key=key item=row}
-<option value="{$row.id}">{$row.virus_name}</option>
+<option value="{$row.id}">{$row.virus_name|escape:"html":"UTF-8"}</option>
 {/foreach}
 </select>
 &nbsp;{$lang.text_an_alias_for}
 <select name="virus">
 {foreach from=$rows key=key item=row}
-<option value="{$row.id}">{$row.virus_name}</option>
+<option value="{$row.id}">{$row.virus_name|escape:"html":"UTF-8"}</option>
 {/foreach}
 </select>
 </td>

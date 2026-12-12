@@ -87,94 +87,69 @@ if (!is_superadmin($uid)) {
     // Find out which button we pushed to get here
 if (isset($_POST["install"])) {
 
-    $lang_abbrev = strtolower(trim($_POST["language"]));
-
-    // Make sure the language files are actually installed
-    $lang_dir = getcwd();
-    if (preg_match("/.*\/$/si", $lang_dir)) {
-        $lang_dir .= "locale";
-    } else {
-        $lang_dir .= "/locale";
-    }
-    $d = dir($lang_dir);
-
-    // Check if language is already in database
-    $select = "SELECT language_name, abbreviation, id " .
-              "FROM maia_languages " .
-              "WHERE abbreviation = ?";
-
-    $sth = $dbh->prepare($select);
-    $res = $sth->execute($lang_abbrev);
-
-    // Make the language available to users
-    if($res->rowcount()) {
-        if (is_dir($lang_dir . "/" . $lang_abbrev)) {
-            $update = "UPDATE maia_languages SET installed = 'Y' WHERE abbreviation = ?";
-            $sth = $dbh->prepare($update);
-            $res = $sth->execute($lang_abbrev);
-
-        }
-        $d->close();
-    } else {
-        if (is_dir($lang_dir . "/" . $lang_abbrev)) {
-            if(file_exists($lang_dir . "/" . $lang_abbrev . "/name")) {
-                $lang_name = file_get_contents($lang_dir . "/" . $lang_abbrev . "/name");
-            } else {
-                $lang_name = "N/A";
+    // A language is the folder of its two-letter code under locale/ (the
+    // code is all the table holds: CHAR(2)). Anything else is refused,
+    // a path among them.
+    $lang_abbrev = (isset($_POST["language"]) && is_string($_POST["language"])) ? strtolower(trim($_POST["language"])) : "";
+    if (preg_match('/^[a-z]{2}$/', $lang_abbrev) && is_dir("locale/" . $lang_abbrev)) {
+        $sth = $dbh->prepare("SELECT id FROM maia_languages WHERE abbreviation = ?");
+        $sth->execute(array($lang_abbrev));
+        if ($sth->fetch()) {
+            // known before: installed again
+            $sth = $dbh->prepare("UPDATE maia_languages SET installed = 'Y' WHERE abbreviation = ?");
+            $sth->execute(array($lang_abbrev));
+        } else {
+            // new: named after the first line of its "name" file
+            $lang_name = "N/A";
+            if (is_file("locale/" . $lang_abbrev . "/name")) {
+                $lines = preg_split('/\r?\n/', (string) file_get_contents("locale/" . $lang_abbrev . "/name"));
+                if (trim($lines[0]) != "") {
+                    $lang_name = trim($lines[0]);
+                }
             }
-            $insert = "INSERT INTO maia_languages (language_name, abbreviation, installed) VALUES (?, ?, 'Y')";
-            $sth = $dbh->prepare($insert);
-            $res = $sth->execute(array($lang_name, $lang_abbrev));
-
+            $sth = $dbh->prepare("INSERT INTO maia_languages (language_name, abbreviation, installed) VALUES (?, ?, 'Y')");
+            $sth->execute(array($lang_name, $lang_abbrev));
         }
-        $d->close();
     }
 
 } elseif (isset($_POST["uninstall"])) {
 
-    // Register the full set of POST variables.
-    foreach($_POST as $varname => $value)
-    {
-        $formVars[$varname] = trim($value);
+    // The languages ticked: as languages[] (their ids), or, as the
+    // original themes' page sends them, a field named after each
+    // language's code whose value is its id.
+    $ticked = array();
+    if (isset($_POST["languages"]) && is_array($_POST["languages"])) {
+        foreach ($_POST["languages"] as $value) {
+            if (is_string($value) && ctype_digit($value)) {
+                $ticked[] = (int) $value;
+            }
+        }
     }
-
-    // Don't allow the default language to be removed
-    $select = "SELECT language_name, abbreviation, id " .
+    $sth = $dbh->prepare(
+        "SELECT abbreviation, id " .
               "FROM maia_languages " .
-              "WHERE installed = 'Y' AND abbreviation <> ?";
-    $sth = $dbh->prepare($select);
-    $res = $sth->execute(array(strtolower($default_display_language)));
-
-    while ($row = $sth->fetch()) {
-
-        $lang_name = $row["language_name"];
-        $lang_abbrev = strtolower($row["abbreviation"]);
-        $lang_id = $row["id"];
-
-        if (isset($formVars[$lang_abbrev]) && trim($formVars[$lang_abbrev]) == $lang_id) {
-                // Make this language unavailable to users
-            $update = "UPDATE maia_languages SET installed = 'N' WHERE id = ?";
-
-
-            $sth = $dbh->prepare($update);
-            $res = $sth->execute($lang_id);
-
-
-            // Reset all users who used this language to the default
-            $update = "UPDATE maia_users SET language = ? WHERE language = ?";
-
-
-            $sth = $dbh->prepare($update);
-            $res = $sth->execute(array($default_display_language, $lang_abbrev));
-
-            $_SESSION["display_language"] = $default_display_language;
+              "WHERE installed = 'Y' AND abbreviation <> ?"
+    );
+    $sth->execute(array(strtolower($default_display_language)));
+    $installed = $sth->fetchAll(PDO::FETCH_ASSOC);
+    $uninstall = $dbh->prepare("UPDATE maia_languages SET installed = 'N' WHERE id = ?");
+    $move_users = $dbh->prepare("UPDATE maia_users SET language = ? WHERE language = ?");
+    foreach ($installed as $row) {
+        $lang_abbrev = strtolower(trim($row["abbreviation"]));
+        $lang_id = (int) $row["id"];
+        $by_name = isset($_POST[$lang_abbrev]) && is_string($_POST[$lang_abbrev]) && trim($_POST[$lang_abbrev]) === (string) $lang_id;
+        if ($by_name || in_array($lang_id, $ticked, true)) {
+            $uninstall->execute(array($lang_id));
+            // Accounts that used it get the default language.
+            $move_users->execute(array($default_display_language, $lang_abbrev));
+            if (isset($_SESSION["display_language"]) && $_SESSION["display_language"] == $lang_abbrev) {
+                $_SESSION["display_language"] = $default_display_language;
+            }
         }
     }
 
-
 }
 
-    // Return to the language administration page
     header("Location: adminlanguages.php" . $sid);
     exit();
 ?>

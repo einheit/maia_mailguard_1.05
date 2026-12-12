@@ -95,4 +95,7 @@
 
     // Links
     $lang['link_admin_menu']        =    "Ritorna al menù amministrazione";
+
+    // Used by the administration pages. Not translated yet.
+    $lang['text_delete_all_addresses'] = 'Delete all addresses in selected domains?';
 ?>

@@ -78,4 +78,10 @@
     $lang['virus_header']     =  "Virus";
     $lang['banned_header']     =  "Banni";
     $lang['badheader_header']     =  "Ent&ecirc;te";
+
+    // Used by the administration pages. Not translated yet.
+    $lang['text_search_results'] = 'Search Results';
+
+    // Shown when a new account's mail with its login name and password could not be sent. Not translated yet.
+    $lang['text_newuser_mail_failed'] = 'The account has been made, but the mail with its login name and password could not be sent: %s';
 ?>

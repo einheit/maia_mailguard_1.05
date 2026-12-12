@@ -121,7 +121,9 @@ if ($uid != $euid) {
 
     $smarty->assign('viruses', $viruses);
 
-    $select = "SELECT virus_name, id FROM maia_viruses ORDER BY virus_name ASC";
+    // The viruses to choose from. (This query was never run, so the list
+    // showed the aliases' rows instead, with no ids.)
+    $sth = $dbh->prepare("SELECT virus_name, id FROM maia_viruses ORDER BY virus_name ASC");
     $sth->execute();
     $smarty->assign('rows', $sth->fetchAll(PDO::FETCH_ASSOC));
 

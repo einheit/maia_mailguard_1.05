@@ -9,6 +9,7 @@
 
             {if ($super || !$bad_domain) && !$bad_user && $succeeded}
                 {$lang.text_address_added}
+                {if $mail_failed}<br>{$lang.text_newuser_mail_failed|escape:'html':'UTF-8'}{/if}
             {else}
                 {$lang.text_address_not_added}
             {/if}
