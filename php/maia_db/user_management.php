@@ -1096,8 +1096,10 @@ function delete_user($uid)
     // Delete any e-mail addresses this user owns
     delete_user_email_addresses($uid);
 
-    // Delete the user's statistics
+    // Delete the user's statistics, and their history
     $sth = $dbh->prepare("DELETE FROM maia_stats WHERE user_id = ?");
+    $sth->execute(array($uid));
+    $sth = $dbh->prepare("DELETE FROM maia_stats_history WHERE user_id = ?");
     $sth->execute(array($uid));
 
     // Delete the user's white/blacklist entries
