@@ -87,17 +87,46 @@ function get_chart_colors()
     return $value;
 }
 
-// This function has been roughly and clumsily converted to PDO - jjs 20250919
+    /*
+     * Pager_Wrapper_DB(): Runs $query for one page of its rows and
+     *                     returns that page's rows ('data') with what is
+     *                     needed to move between pages: the page links
+     *                     ('links'), the current page and the number of
+     *                     pages ('page_numbers'), the first and last row
+     *                     numbers of the page ('from', 'to') and the
+     *                     number of rows in all ('totalItems').
+     *
+     *                     $pager_options are those of PEAR's Pager;
+     *                     'perPage' is the number of rows on a page, and
+     *                     'totalItems' the number of rows in all, which
+     *                     is counted here if it is not given. The page
+     *                     asked for comes from the request (pageID).
+     *                     With $disabled set, all rows are returned as
+     *                     one page.
+     */
 function Pager_Wrapper_DB(&$db, $query, $pager_options = array(), $disabled = false, $fetchMode = null,     $dbparams = null)
 {
-    if (!array_key_exists('totalItems', $pager_options)) {
-
-        $res =& $db->execute($query, $dbparams);
-
-        $totalItems = (int)$res->rowcount();
-
-        $pager_options['totalItems'] = $totalItems;
+    if ($dbparams === null) {
+        $dbparams = array();
     }
+
+    if (!array_key_exists('totalItems', $pager_options)) {
+        try {
+            $sth = $db->prepare("SELECT COUNT(*) FROM (" . $query . ") AS pager_rows");
+            $sth->execute($dbparams);
+        } catch (PDOException $e) {
+            die("Action failed: " . $e->getMessage());
+        }
+        $pager_options['totalItems'] = (int) $sth->fetchColumn();
+    }
+    $pager_options['totalItems'] = (int) $pager_options['totalItems'];
+
+    // A page holds at least one row.
+    $per_page = isset($pager_options['perPage']) ? (int) $pager_options['perPage'] : 10;
+    if ($per_page < 1) {
+        $per_page = 1;
+    }
+    $pager_options['perPage'] = $per_page;
 
     $pager_options['delta'] = 3;
     include_once 'Pager/Pager.php';
@@ -112,25 +141,22 @@ function Pager_Wrapper_DB(&$db, $query, $pager_options = array(), $disabled = fa
     );
     list($page['from'], $page['to']) = $pager->getOffsetByPageId();
 
-    // TODO - implement this correctly in the query
-    // PDO does not have a setLimit() method.
-    /*
+    // Only the rows of this page. MySQL, MariaDB and PostgreSQL all take
+    // LIMIT ... OFFSET ...; both numbers are integers worked out above.
     if (!$disabled) {
-           $db->setLimit($pager_options['perPage'], $page['from']-1);
+        $query .= " LIMIT " . $per_page . " OFFSET " . max(0, (int) $page['from'] - 1);
     }
-    */
 
     try {
-      $sth = $db->prepare($query);
-        } catch (PDOException $e) {
-           die("Action failed: " . $e->getMessage());
+        $sth = $db->prepare($query);
+        $sth->execute($dbparams);
+    } catch (PDOException $e) {
+        die("Action failed: " . $e->getMessage());
     }
-
-    $sth->execute($dbparams);
 
     $page['data'] = array();
 
-    while($row = $sth->fetch()) {
+    while ($row = ($fetchMode === null ? $sth->fetch() : $sth->fetch($fetchMode))) {
         $page['data'][] = $row;
     }
     if ($disabled) {

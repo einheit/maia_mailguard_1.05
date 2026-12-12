@@ -258,7 +258,9 @@ class MessageCache
         "ON maia_mail.id = maia_mail_recipients.mail_id " .
         "WHERE " . $this->get_sort_stmt() .
         "AND maia_mail_recipients.recipient_id = ? " .
-        " ORDER BY maia_mail." . $this->sortby['column'] . " " . $this->sort_order;
+        " ORDER BY maia_mail." . $this->sortby['column'] . " " . $this->sort_order .
+        // (items that sort alike keep one order, so that none falls between two pages)
+        ", maia_mail.id " . $this->sort_order;
     }
     
     function confirm_cache($euid)
@@ -469,7 +471,7 @@ class MessageCache
         $sth3 = $this->dbh->prepare($this->select_count);
         $sth3->execute(array($euid));
 
-        $numRows = $sth3->fetch();
+        $numRows = (int) $sth3->fetchColumn();
 
         if ($numRows > 0) {
             $sth2 = $this->dbh->prepare("SELECT email FROM users WHERE maia_user_id = ?");
@@ -485,7 +487,11 @@ class MessageCache
             $need_to = (count($personal_addresses) > 1 || $domain_default);
             $this->smarty->assign("need_to", $need_to); //need to output the to: column
             
-            $per_page = get_user_value($euid, "items_per_page");
+            // (a setting of 0 or less would leave no page to show: the default then)
+            $per_page = (int) get_user_value($euid, "items_per_page");
+            if ($per_page < 1) {
+                $per_page = 50;
+            }
 
             $this->smarty->assign("truncate_subject", $user_config["truncate_subject"] == 0 ? 10000 : $user_config["truncate_subject"]);
             $this->smarty->assign("truncate_email", $user_config["truncate_email"] == 0 ? 10000 : $user_config["truncate_email"]);
@@ -496,6 +502,10 @@ class MessageCache
                                    'delta'   => 5,
                                    'perPage' => $per_page,
                                    'totalItems' => $numRows,
+                                   // page links relative to this page, like its other links
+                                   'path' => '',
+                                   'fileName' => 'list-cache.php',
+                                   'fixFileName' => false,
                                    );
 
             $paged_data = Pager_Wrapper_DB($this->dbh, $this->select_stmt, $pagerOptions, null, PDO::FETCH_ASSOC, array($euid));
