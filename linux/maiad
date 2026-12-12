@@ -4577,8 +4577,17 @@ sub maia_record_tests($$$$$) {
            foreach my $new_rule (@rules_to_insert) {
 	          $test_name = $new_rule->{'name'};
 	          $test_score = $new_rule->{'score'};
-              $sth->execute($test_name, $test_score)
-                      or do_log(0, sprintf("Maia: [record_tests] Couldn't execute query: %s", $dbh->errstr));
+              # maiad's processes scan side by side: another one, with a
+              # message that fired the same new rule, may have added it since
+              # it was looked up, and this insert is then refused by the
+              # unique key on rule_name. The connection raises errors, so the
+              # refusal used to fail the whole message, which was refused for
+              # now (451). The rule is there all the same, which is all that
+              # is wanted here: the refusal only counts if the rule cannot be
+              # found below.
+              my $insert_error = '';
+              eval { $sth->execute($test_name, $test_score); 1 }
+                  or $insert_error = $@ || $dbh->errstr || 'unknown error';
               # The new rule's id is read back by its name. With PostgreSQL,
               # $dbh->last_insert_id() fails here: DBD::Pg looks up the
               # table's sequence name with a query and passes that name to a
@@ -4597,13 +4606,21 @@ sub maia_record_tests($$$$$) {
               } else {
                   do_log(0, sprintf("Maia: [record_tests] Couldn't execute query: %s", $dbh->errstr));
               }
+              # An insert refused for another reason fails the message, as
+              # it always has.
+              die $insert_error if ($insert_error && !$test_id);
               if (!$test_id) {
                   do_log(0, sprintf("Maia: [record_tests] Couldn't find the new rule %s after adding it", $test_name));
                   next;
               }
               $base_score = $test_score;
-              do_log(3, sprintf("Maia: [record_tests] Adding triggered SpamAssassin rule %s (id = %ld, score = %.3f)",
-                                 $test_name, $test_id, $test_score));
+              if ($insert_error) {
+                  do_log(3, sprintf("Maia: [record_tests] SpamAssassin rule %s (id = %ld) was added by another maiad process meanwhile",
+                                     $test_name, $test_id));
+              } else {
+                  do_log(3, sprintf("Maia: [record_tests] Adding triggered SpamAssassin rule %s (id = %ld, score = %.3f)",
+                                     $test_name, $test_id, $test_score));
+              }
               push(@rules_to_update, {id => $test_id, count => 0, score => $test_score});
            }
 
