@@ -3,28 +3,17 @@
 # rocky 9 installer
 #
 
-# Unattended install: with MAIA_INSTALL_UNATTENDED=1 in the environment and
-# the parameters in installer.tmpl, nothing is asked, and a step that needs
-# attention stops the install instead of waiting for Enter
-# (see docs/linux-unattended-install.txt).
-UNATTENDED=${MAIA_INSTALL_UNATTENDED:-0}
+OS=`uname | tr '[A-Z]' '[a-z]'`
 
-# wait for Enter, unless the install is unattended
-pause() {
-  [ "$UNATTENDED" = "1" ] || read junk
-}
+# What every installer shares: the unattended mode (see
+# docs/linux-unattended-install.txt), and the messages and their colours.
+if [ ! -f "${OS}/scripts/installer-lib.sh" ]; then
+  echo "Run this installer from the top of the Maia source tree." >&2
+  exit 1
+fi
+. "./${OS}/scripts/installer-lib.sh"
 
-# a step failed: someone at the terminal can look into it and press Enter
-# to go on; an unattended install stops here
-needs_attention() {
-  if [ "$UNATTENDED" = "1" ]; then
-    echo "unattended install: stopping here" >&2
-    exit 1
-  fi
-  read junk
-}
-
-echo 
+stage "Maia Mailguard: the installer for Rocky Linux 9"
 echo "This script is written for rocky 9 using a mysql DB" 
 echo "If using postgresql or other DB, you'll need to manually"
 echo "edit configs in /etc/maia/ and ~www/maia/config.php"
@@ -41,11 +30,9 @@ echo
 echo "For full functionality, an appropriate selinux policy"
 echo "needs to be installed for maia in selinux enforcing mode"
 echo 
-echo -n "<ENTER> to continue or CTRL-C to stop..."
+ask "<ENTER> to continue or CTRL-C to stop..."
 pause
 echo 
-
-OS=`uname | tr '[A-Z]' '[a-z]'`
 
 # set path for the install - 
 PATH=`pwd`/${OS}/scripts:$PATH
@@ -59,6 +46,7 @@ setenforce 0
 yum install -y epel-release dnf-plugins-core
 dnf config-manager --set-enabled crb
 
+stage "Installing the base packages"
 # basic dependencies - 
 # (--allowerasing: a minimal install has curl-minimal, which curl replaces)
 yum install -y --allowerasing curl wget make gcc sudo net-tools less which rsync git
@@ -71,11 +59,11 @@ echo
 echo "Note that the install could take a good while, dependng on"
 echo "available computing power and network bandwidth."
 echo
-echo -n "Feel free to take a break - <ENTER> to proceed  "
-echo
-echo "proceed? "
+echo "Feel free to take a break!"
+ask "proceed? <ENTER> to continue or CTRL-C to stop..."
 pause
 
+stage "Installing Perl and Postfix"
 # looks like we need to make sure perl and postfix are installed first
 yum install -y perl
 yum install -y postfix
@@ -121,6 +109,7 @@ yum install -y perl-Geo-IP
 # needed for cpanm
 yum install -y perl-LWP-Protocol-https
 
+stage "Installing Perl modules from CPAN"
 #
 # non-interactive cpan installs
 #
@@ -138,6 +127,7 @@ cpanm Template
 cpanm Crypt::Blowfish
 
 
+stage "Installing ClamAV"
 # clamav 
 yum install -y clamav 
 yum install -y clamav-update 
@@ -154,6 +144,7 @@ systemd-tmpfiles --create /etc/tmpfiles.d/clamd-maia.conf
 yum install -y httpd httpd-tools
 systemctl enable httpd
 
+stage "Setting up the maia account, maiad and its scripts"
 #
 # add maia user and chown/chmod its files/dirs
 #
@@ -187,6 +178,7 @@ mkdir -p /etc/maia
 cp maia.conf maiad.conf /etc/maia/
 cp ${OS}/extras/maiad.service /etc/systemd/system/
 
+stage "Installing maiad's helper programs"
 # maiad helpers
 #yum install -y arc
 yum install -y arj cabextract cpio lzop pax-utils
@@ -199,6 +191,7 @@ cp -a ${OS}/extras/check-maia-ports.sh /usr/local/bin/
 
 # configtest.pl should work now unless installing a local DB server
 
+stage "Installing the web server and the web interface"
 #
 # web interface
 #
@@ -226,18 +219,18 @@ if [ $DB_INST -eq 1 ]; then
   maia-grants.sh
   status=$?
   if [ $status -ne 0 ]; then
-    echo "*** problem granting maia privileges - db needs attention ***"
+    fail "problem granting maia privileges - db needs attention"
     needs_attention
   fi
   mysql maia < files/maia-mysql-linux.sql 
   status=$?
   if [ $status -ne 0 ]; then
-    echo "*** problem importing maia schema - db needs attention ***"
+    fail "problem importing maia schema - db needs attention"
     needs_attention
   fi
 fi
 
-echo "stage 1 install complete"
+ok "stage 1 complete"
 
 #
 # the database should be working at this point.
@@ -247,6 +240,7 @@ systemctl start maiad.service
 # run freshclam
 echo "running freshclam..."
 freshclam
+stage "Starting ClamAV and maiad"
 # start clamd
 systemctl start clamd@scan.service
 
@@ -255,9 +249,7 @@ systemctl start clamd@scan.service
 cp files/*.cf /etc/mail/spamassassin/
 # /var/lib/maia/scripts/load-sa-rules.pl
 
-echo
-echo "installing php modules"
-echo
+stage "Installing the PHP modules"
 yum install -y php
 yum install -y php-pdo
 yum install -y php-gd
@@ -271,9 +263,7 @@ yum install -y php-devel
 yum install -y php-pear
 yum install -y php-Smarty
 
-echo
-echo "installing pear modules"
-echo
+stage "Installing the PEAR modules"
 
 pear channel-update pear.php.net
 
@@ -299,8 +289,7 @@ ln -s /var/htmlpurifier-4.18.0 /var/htmlpurifier
 
 ### checkpoint 3
 
-echo
-echo "preparing php directory"
+stage "Preparing the web interface's folders"
 
 # temp bug workaround
 for i in /var/www/html/maia/themes/*
@@ -315,24 +304,25 @@ mkdir /var/www/cache
 chown apache:maia /var/www/cache
 chmod 775 /var/www/cache
 
-echo
-echo "reloading http server"
+stage "Restarting the web server"
 systemctl restart httpd
 
 # fix up Mail_mimeDecode
-echo "fixing up Mail_mimedecode"
+stage "Fixing up Mail_mimeDecode"
 ${OS}/scripts/fixup-Mail_mimeDecode.sh /usr/share/pear/Mail
 supply-mcrypt.sh /usr/share/pear
 
-echo "stage 2 complete"
+ok "stage 2 complete"
 
+stage "Setting up Postfix"
 # call postfix setup script
 postfix-setup.sh
 systemctl restart postfix
 
 host=`grep HOST installer.tmpl | awk -F\= '{ print $2 }'`
 
-echo
+stage "The install is done. What to do next:"
+
 echo	"any other site specific MTA configuration can be applied now - "
 echo
 

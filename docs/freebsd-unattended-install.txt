@@ -50,8 +50,18 @@ What is different
 -----------------
 
 - No question is asked and nothing waits for Enter.
-- Where the interactive install reports a problem with the database and
-  waits for Enter before going on, the unattended install stops with a
-  non-zero exit status.
+- Where the interactive install reports a problem and waits for Enter
+  before going on, the unattended install stops with a non-zero exit
+  status.
+- The output has no colours (see below).
 
 Without MAIA_INSTALL_UNATTENDED=1 the installers behave as before.
+
+Colours
+-------
+
+The installers mark their steps and what they find: each stage in cyan,
+"ok" in green, warnings in yellow and errors in red. The colours are used
+only when the output goes to a terminal. They are left out when the
+install is unattended, when NO_COLOR is set in the environment (see
+https://no-color.org) or when TERM is dumb, so a log file gets plain text.

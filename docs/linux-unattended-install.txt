@@ -1,10 +1,17 @@
 Unattended install on Linux
 ===========================
 
-installers/debian-12.sh, debian-13.sh, ubuntu-24.sh and rocky-9.sh ask a
-few questions and then wait for Enter before they start. They can also
-run without anyone at the terminal: for a scripted install, for building
-a container or virtual machine image, or for an automated test.
+Each Linux installer in installers/ asks a few questions and then waits
+for Enter before it starts:
+
+  almalinux-9.sh   almalinux-10.sh  arch.sh          centos-10.sh
+  debian-11.sh     debian-12.sh     debian-13.sh     debian-13-web-only.sh
+  fedora-42.sh     rhel-9.sh        rhel-10.sh       rocky-9.sh
+  rocky-10.sh      ubuntu-24.sh
+
+They can also run without anyone at the terminal: for a scripted install,
+for building a container or virtual machine image, or for an automated
+test.
 
 How
 ---
@@ -51,10 +58,27 @@ What is different
 -----------------
 
 - No question is asked and nothing waits for Enter.
-- Where the interactive install reports a problem with the database and
-  waits for Enter before going on, the unattended install stops with a
-  non-zero exit status.
+- Where the interactive install reports a problem and waits for Enter
+  before going on, the unattended install stops with a non-zero exit
+  status.
+- The output has no colours (see below).
 
 Without MAIA_INSTALL_UNATTENDED=1 the installers behave as before.
 
 The same mode exists for FreeBSD: see freebsd-unattended-install.txt.
+
+Colours
+-------
+
+The installers mark their steps and what they find: each stage in cyan,
+"ok" in green, warnings in yellow and errors in red. The colours are used
+only when the output goes to a terminal. They are left out when the
+install is unattended, when NO_COLOR is set in the environment (see
+https://no-color.org) or when TERM is dumb, so a log file gets plain text.
+
+Debian 11
+---------
+
+Debian 11's long-term support ended on 31 August 2026, and Debian's
+mirrors no longer serve all of its packages. debian-11.sh is kept, but it
+may fail; it says so when it starts.

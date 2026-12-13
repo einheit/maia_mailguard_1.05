@@ -3,7 +3,17 @@
 # arch installer
 #
 
-echo 
+OS=`uname | tr '[A-Z]' '[a-z]'`
+
+# What every installer shares: the unattended mode (see
+# docs/linux-unattended-install.txt), and the messages and their colours.
+if [ ! -f "${OS}/scripts/installer-lib.sh" ]; then
+  echo "Run this installer from the top of the Maia source tree." >&2
+  exit 1
+fi
+. "./${OS}/scripts/installer-lib.sh"
+
+stage "Maia Mailguard: the installer for Arch Linux"
 echo "This install script is for arch Linux and mysql DB"
 echo "if using postgresql or other DB, you need to manually"
 echo "edit configs in /etc/maia/ and ~www/maia/config.php"
@@ -13,18 +23,18 @@ echo "If you wish to use something other than postfix,"
 echo "you will need to install and set up that MTA after"
 echo "the completion of this script, or install manually"
 echo 
-echo -n "<ENTER> to continue or CTRL-C to stop..."
-read
+ask "<ENTER> to continue or CTRL-C to stop..."
+pause
 echo 
 
-OS=`uname | tr '[A-Z]' '[a-z]'`
-
 # set path for the install - 
-PATH=`pwd`/${OS}/scripts:$PATH
+# Arch puts the programs of Perl packages (cpanm, sa-update) in
+# /usr/bin/vendor_perl and the like, which only a login shell has in its PATH.
+PATH=`pwd`/${OS}/scripts:$PATH:/usr/bin/site_perl:/usr/bin/vendor_perl:/usr/bin/core_perl
 export PATH
 
 # get the info, write parames to a file
-get-info.sh
+get-info.sh || exit 1
 
 echo "If there are no errors, this script will run to completion."
 echo
@@ -33,9 +43,10 @@ echo "available computing power and network bandwidth."
 echo
 echo "Feel free to take a break!"
 echo
-echo "proceed? "
-read
+ask "proceed? <ENTER> to continue or CTRL-C to stop..."
+pause
 
+stage "Installing the base packages"
 # install stage 1 packages
 
 # upodate
@@ -53,7 +64,7 @@ pacman -S --noconfirm git perl postfix make gcc patch curl wget file vi less
 process-changes.sh
 
 #
-echo "now installing packages.."
+stage "Installing packages"
 
 pacman -S --noconfirm perl-archive-zip \
 perl-berkeleydb \
@@ -80,6 +91,7 @@ cpanminus
 # perl-ldap
 # perl-net-ldap-server
 
+stage "Installing Perl modules from CPAN"
 #
 # non-interactive cpan installs
 #
@@ -94,13 +106,25 @@ cpanm Razor2::Client::Agent
 cpanm Encode::Detect
 
 
+stage "Installing ClamAV"
 #
 # clamav - installed before the maia directories are set up, so that the
 # clamav group exists when the temp directory is handed to it below
 #
 pacman -S --noconfirm clamav
+# clamd listens where maiad looks for it (maiad.conf), as on Debian; Arch's
+# clamd.conf has no socket set.
+sed -i -e '/^#\{0,1\}LocalSocket /d' -e '/^#\{0,1\}LocalSocketGroup /d' \
+       -e '/^#\{0,1\}LocalSocketMode /d' -e '/^#\{0,1\}FixStaleSocket /d' /etc/clamav/clamd.conf
+cat >> /etc/clamav/clamd.conf <<CLAMD
+LocalSocket /run/clamav/clamd.ctl
+LocalSocketGroup clamav
+LocalSocketMode 666
+FixStaleSocket yes
+CLAMD
 freshclam
 
+stage "Setting up the maia account, maiad and its scripts"
 #
 # add maia user and chown all its files/dirs
 #
@@ -132,6 +156,7 @@ chmod 2775 /var/lib/maia/tmp
 mkdir -p /etc/maia
 cp maia.conf maiad.conf /etc/maia/
 
+stage "Installing maiad's helper programs"
 # maiad helpers
 pacman -S  --noconfirm arj unarj cabextract lzop pax lhasa rpmextract unrar
 
@@ -141,6 +166,7 @@ cp -a ${OS}/extras/check-maia-ports.sh /usr/local/bin/
 # configtest.pl should work now unless installing a local DB server
 
 
+stage "Installing the web server and the web interface"
 #
 # web interface
 #
@@ -158,38 +184,56 @@ DB_INST=`expr $DBINST`
 
 # install mysql server if called for -
 if [ $DB_INST -eq 1 ]; then
-  echo "creating maia database..."
-  pacman -S --noconfirm mariadb-lts mariadb-lts-libs mariadb-lts-clients && \
+  stage "Creating the maia database"
+  # mariadb, not mariadb-lts: the Perl DBD packages need mariadb-libs, which
+  # mariadb-lts's libraries conflict with
+  # mariadb-install-db makes anonymous accounts, which MariaDB prefers to
+  # maia's own when maia connects from localhost; they are dropped
+  pacman -S --noconfirm mariadb && \
   sleep 1 && \
-  mariadb-install-db --user=mysql --basedir=/usr --datadir=/var/lib/mysql && \
+  mariadb-install-db --user=mysql --basedir=/usr --datadir=/var/lib/mysql --skip-test-db && \
   sleep 1 && \
-  systemctl start mysql && \
+  systemctl enable --now mariadb && \
+  sleep 1 && \
+  mariadb -N -e "SELECT CONCAT('DROP USER ''''@''', Host, ''';') FROM mysql.user WHERE User = ''" | mariadb && \
   sleep 1 && \
   mariadb-admin create maia && \
   sleep 1 && \
   maia-grants.sh
   status=$?
   if [ $status -ne 0 ]; then
-    echo "*** problem granting maia privileges - you will need to set up the DB ***"
-    read
+    fail "problem granting maia privileges - you will need to set up the DB"
+    needs_attention
   fi
   mysql maia < files/maia-mysql-linux.sql
   status=$?
   if [ $status -ne 0 ]; then
-    echo "*** problem importing maia schema - you will need to set up the DB ***"
-    read
+    fail "problem importing maia schema - you will need to set up the DB"
+    needs_attention
   fi
 fi
 
-echo "stage 1 install complete"
+ok "stage 1 complete"
 
 #
 # the database should be working at this point.
 #
 
+# Arch's spamassassin package comes without rules, as FreeBSD's does. Until
+# sa-update has fetched them SpamAssassin scores every message 0, and no
+# spam is found.
+stage "Fetching the SpamAssassin rules"
+sa-update
+status=$?
+if [ $status -gt 1 ]; then
+  warn "sa-update failed (status $status): SpamAssassin has no rules"
+  warn "run sa-update once the problem is solved, then restart maiad"
+fi
+
+stage "Starting ClamAV and maiad"
 # set up and start clamd
-systemctl start clamav-daemon
-systemctl start clamav-freshclam
+systemctl enable --now clamav-daemon
+systemctl enable --now clamav-freshclam
 
 # start maiad 
 systemctl start maiad
@@ -201,36 +245,28 @@ cp files/*.cf /etc/mail/spamassassin/
 # maiad does not use spamd, it replaces spamd
 systemctl disable --now spamassassin
 
-echo
-echo "installing php modules"
-echo
+stage "Installing the PHP modules"
 
 # add extras 
 pacman -S --noconfirm base-devel
 pacman -S --noconfirm php php-fpm php-gd
 pacman -S --noconfirm  php-pgsql
-pacman -S --noconfirm  php-mysql
 
 arch-pear-install.sh
 
-echo "stop here and open a session as a non-root user"
-echo "and run the following commands, if yay is not already installed:"
-echo " git clone https://aur.archlinux.org/yay.git"
-echo " cd yay"
-echo " makepkg -si"
-echo
-echo " then return to the original session and hit <ENTER> to continue"
-read junk
+# Smarty 3 is only in the AUR, which needed yay and a session as another
+# user. The copy in files/ is used instead, as on the EL 10 systems; it is
+# where arch-fix-smarty-path.sh points config.php.
+tar -C /tmp -xzf files/smarty-3.1.34.tar.gz
+mkdir -p /usr/share/php
+rm -rf /usr/share/php/Smarty
+mv /tmp/smarty-3.1.34/libs /usr/share/php/Smarty
+rm -rf /tmp/smarty-3.1.34
 
-yay smarty3 
-ln -s /usr/share/php/smarty3 /usr/share/php/Smarty
-pacman -S libmcrypt
-pecl install mcrypt
-pacman -S libiconv
+pacman -S --noconfirm libmcrypt
+pecl install mcrypt </dev/null
 
-echo
-echo "installing pear modules"
-echo
+stage "Installing the PEAR modules"
 
 pear channel-update pear.php.net
 
@@ -249,8 +285,7 @@ tar -C /var -xvf files/htmlpurifier-4.18.0.tar.gz
 ln -s /var/htmlpurifier-4.18.0 /var/htmlpurifier
 chown -R root:root /var/htmlpurifier*
 
-echo
-echo "preparing php directory"
+stage "Preparing the web interface's folders"
 
 # temp bug workaround
 for i in /var/www/html/maia/themes/*
@@ -270,22 +305,25 @@ patch -p1 /etc/httpd/conf/httpd.conf < files/httpd.conf-arch.patch
 cp -a files/php.conf-fpm /etc/httpd/conf/conf.d/php.conf
 patch -p1 /etc/php/php.ini < files/php.ini.patch
 
-echo
-echo "reloading http server"
+stage "Restarting the web server"
 killall httpd
 systemctl enable --now httpd
 systemctl enable --now php-fpm
 
 # fix up Mail_mimeDecode
-echo "fixing up Mail_mimedecode"
+stage "Fixing up Mail_mimeDecode"
 fixup-Mail_mimeDecode.sh /usr/lib/php/pear/Mail
 
 # set smarty path in config.php
 arch-fix-smarty-path.sh
 
-echo "stage 2 complete"
+ok "stage 2 complete"
 
+stage "Setting up Postfix"
 # call postfix setup script
+# Arch's postfix package does not build the aliases database, and without
+# it Postfix refuses every local recipient with "Temporary lookup failure"
+newaliases
 systemctl enable postfix
 systemctl start postfix
 postfix-setup.sh
@@ -293,7 +331,8 @@ systemctl restart postfix
 
 host=`grep HOST installer.tmpl | awk -F\= '{ print $2 }'`
 
-echo
+stage "The install is done. What to do next:"
+
 echo	"any other site specific MTA configuration can be applied now - "
 echo
 echo
