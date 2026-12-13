@@ -3,6 +3,27 @@
 # ubuntu 24.04 LTS installer
 #
 
+# Unattended install: with MAIA_INSTALL_UNATTENDED=1 in the environment and
+# the parameters in installer.tmpl, nothing is asked, and a step that needs
+# attention stops the install instead of waiting for Enter
+# (see docs/linux-unattended-install.txt).
+UNATTENDED=${MAIA_INSTALL_UNATTENDED:-0}
+
+# wait for Enter, unless the install is unattended
+pause() {
+  [ "$UNATTENDED" = "1" ] || read junk
+}
+
+# a step failed: someone at the terminal can look into it and press Enter
+# to go on; an unattended install stops here
+needs_attention() {
+  if [ "$UNATTENDED" = "1" ]; then
+    echo "unattended install: stopping here" >&2
+    exit 1
+  fi
+  read junk
+}
+
 echo 
 echo "This install script is for Ubuntu 24.04 LTS using mysql"
 echo "if using postgresql or other DB, you'll need to manually"
@@ -16,7 +37,7 @@ echo "you will need to install and set up that MTA after"
 echo "the completion of this script, or install manually"
 echo 
 echo -n "<ENTER> to continue or CTRL-C to stop..."
-read
+pause
 echo 
 
 OS=`uname | tr '[A-Z]' '[a-z]'`
@@ -26,7 +47,7 @@ PATH=`pwd`/${OS}/scripts:$PATH
 export PATH
 
 # get the info, write parames to a file
-get-info.sh
+get-info.sh || exit 1
 
 echo "If there are no errors, this script will run to completion."
 echo
@@ -36,7 +57,7 @@ echo
 echo "Feel free to take a break!"
 echo
 echo "proceed? "
-read
+pause
 
 # install stage 1 packages
 
@@ -145,12 +166,15 @@ mkdir -p /var/lib/maia/tmp
 mkdir -p /var/lib/maia/db
 mkdir -p /var/lib/maia/scripts
 mkdir -p /var/lib/maia/templates
-cp ${OS}/maiad /var/lib/maia/
+# maiad is installed owned by root, outside the maia user's home directory.
+# The link keeps the path it used to have working.
+mkdir -p /usr/local/sbin
+install -o root -g root -m 755 ${OS}/maiad /usr/local/sbin/maiad
+ln -sfn /usr/local/sbin/maiad /var/lib/maia/maiad
 cp -r ${OS}/maia_scripts/* /var/lib/maia/scripts/
 cp -r maia_templates/* /var/lib/maia/templates/
 
 chown -R maia:maia /var/lib/maia
-chown root:root /var/lib/maia/maiad
 chown -R maia:clamav /var/lib/maia/tmp
 chmod 2775 /var/lib/maia/tmp
 
@@ -193,13 +217,13 @@ if [ $DB_INST -eq 1 ]; then
   status=$?
   if [ $status -ne 0 ]; then
     echo "*** problem granting maia privileges - db needs attention ***"
-    read
+    needs_attention
   fi
   mysql maia < files/maia-mysql-linux.sql
   status=$?
   if [ $status -ne 0 ]; then
     echo "*** problem importing maia schema - db needs attention ***"
-    read
+    needs_attention
   fi
 fi
 
@@ -310,7 +334,7 @@ echo	"any other site specific MTA configuration can be applied now - "
 echo
 echo
 echo    "at this point, a good sanity check would be to run"
-echo    " /var/lib/maia/scripts/configtest.pl"
+echo    " su -s /bin/sh maia -c /var/lib/maia/scripts/configtest.pl"
 echo
 echo    "You may now need to edit firewall to allow http access"
 echo

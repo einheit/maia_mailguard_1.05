@@ -4,6 +4,30 @@ mydbpass=""
 needsmarthost=0
 localdb=0
 
+# Unattended install: with MAIA_INSTALL_UNATTENDED=1 nothing is asked, and
+# the parameters are taken from an installer.tmpl that is already there
+# (see docs/linux-unattended-install.txt).
+if [ "${MAIA_INSTALL_UNATTENDED:-0}" = "1" ]; then
+  if [ ! -s installer.tmpl ]; then
+    echo "MAIA_INSTALL_UNATTENDED=1 needs the parameters in installer.tmpl," >&2
+    echo "in the directory the installer is run from; see" >&2
+    echo "docs/linux-unattended-install.txt" >&2
+    exit 1
+  fi
+  for param in HOST FQDN DOMAIN DBSERVER DBUSER DBNAME MAIAPASS WEBSRV
+  do
+    if ! grep -q "^${param}=." installer.tmpl; then
+      echo "installer.tmpl has no value for ${param}" >&2
+      exit 1
+    fi
+  done
+  echo "unattended install, with these parameters:"
+  grep -v '^MAIAPASS=' installer.tmpl
+  echo "MAIAPASS=(not shown)"
+  echo
+  exit 0
+fi
+
 # find out whether to install local db server
 echo "Are we installing a db server on this machine?"
 echo "if there is already a maia database server, the answer is no"

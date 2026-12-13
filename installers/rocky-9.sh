@@ -3,6 +3,27 @@
 # rocky 9 installer
 #
 
+# Unattended install: with MAIA_INSTALL_UNATTENDED=1 in the environment and
+# the parameters in installer.tmpl, nothing is asked, and a step that needs
+# attention stops the install instead of waiting for Enter
+# (see docs/linux-unattended-install.txt).
+UNATTENDED=${MAIA_INSTALL_UNATTENDED:-0}
+
+# wait for Enter, unless the install is unattended
+pause() {
+  [ "$UNATTENDED" = "1" ] || read junk
+}
+
+# a step failed: someone at the terminal can look into it and press Enter
+# to go on; an unattended install stops here
+needs_attention() {
+  if [ "$UNATTENDED" = "1" ]; then
+    echo "unattended install: stopping here" >&2
+    exit 1
+  fi
+  read junk
+}
+
 echo 
 echo "This script is written for rocky 9 using a mysql DB" 
 echo "If using postgresql or other DB, you'll need to manually"
@@ -21,7 +42,7 @@ echo "For full functionality, an appropriate selinux policy"
 echo "needs to be installed for maia in selinux enforcing mode"
 echo 
 echo -n "<ENTER> to continue or CTRL-C to stop..."
-read junk
+pause
 echo 
 
 OS=`uname | tr '[A-Z]' '[a-z]'`
@@ -33,11 +54,17 @@ export PATH
 # set selinux to warn mode
 setenforce 0
 
+# EPEL and CRB hold packages Maia needs, ClamAV, 7-Zip and several Perl
+# modules among them; a fresh Rocky Linux has neither enabled
+yum install -y epel-release dnf-plugins-core
+dnf config-manager --set-enabled crb
+
 # basic dependencies - 
-yum install -y curl wget make gcc sudo net-tools less which rsync git
+# (--allowerasing: a minimal install has curl-minimal, which curl replaces)
+yum install -y --allowerasing curl wget make gcc sudo net-tools less which rsync git
 
 # get the info, write params to file
-get-info.sh
+get-info.sh || exit 1
 
 echo "If there are no errors, this script will run to completion."
 echo
@@ -47,7 +74,7 @@ echo
 echo -n "Feel free to take a break - <ENTER> to proceed  "
 echo
 echo "proceed? "
-read
+pause
 
 # looks like we need to make sure perl and postfix are installed first
 yum install -y perl
@@ -119,6 +146,10 @@ yum install -y clamav-server
 
 cp -a /etc/clamd.d/scan.conf /etc/clamd.d/scan.conf-`date +%F`
 cp ${OS}/extras/scan.conf-rocky-9 /etc/clamd.d/scan.conf
+# scan.conf puts clamd's socket in /run/clamav, which nothing else makes;
+# /run is emptied at every boot, so systemd makes it each time
+echo 'd /run/clamav 0755 clamscan virusgroup -' > /etc/tmpfiles.d/clamd-maia.conf
+systemd-tmpfiles --create /etc/tmpfiles.d/clamd-maia.conf
 
 yum install -y httpd httpd-tools
 systemctl enable httpd
@@ -141,7 +172,11 @@ mkdir -p  /var/lib/maia/tmp
 mkdir -p  /var/lib/maia/db
 mkdir -p  /var/lib/maia/scripts
 mkdir -p  /var/lib/maia/templates
-cp ${OS}/maiad /var/lib/maia/
+# maiad is installed owned by root, outside the maia user's home directory.
+# The link keeps the path it used to have working.
+mkdir -p /usr/local/sbin
+install -o root -g root -m 755 ${OS}/maiad /usr/local/sbin/maiad
+ln -sfn /usr/local/sbin/maiad /var/lib/maia/maiad
 cp -r ${OS}/maia_scripts/* /var/lib/maia/scripts/
 cp -r maia_templates/* /var/lib/maia/templates/
 chown -R maia:maia /var/lib/maia/db
@@ -154,7 +189,10 @@ cp ${OS}/extras/maiad.service /etc/systemd/system/
 
 # maiad helpers
 #yum install -y arc
-yum install -y arj cabextract cpio lzop pax-utils unzoo
+yum install -y arj cabextract cpio lzop pax-utils
+# unzoo is not packaged for every release; on a line of its own, so that
+# the others are installed without it
+yum install -y unzoo
 
 # a handy tool for a quick check
 cp -a ${OS}/extras/check-maia-ports.sh /usr/local/bin/
@@ -170,7 +208,7 @@ cp -r php/* /var/www/html/maia
 # enable services
 systemctl enable maiad.service
 systemctl enable clamd@scan.service
-systemctl enable freshclam.service
+systemctl enable clamav-freshclam.service
 
 # install mysql client to begin with - 
 yum install -y mariadb 
@@ -189,13 +227,13 @@ if [ $DB_INST -eq 1 ]; then
   status=$?
   if [ $status -ne 0 ]; then
     echo "*** problem granting maia privileges - db needs attention ***"
-    read
+    needs_attention
   fi
   mysql maia < files/maia-mysql-linux.sql 
   status=$?
   if [ $status -ne 0 ]; then
     echo "*** problem importing maia schema - db needs attention ***"
-    read
+    needs_attention
   fi
 fi
 
@@ -300,7 +338,7 @@ echo
 
 echo 
 echo 	"at this point, a good sanity check would be to run"
-echo	" /var/lib/maia/scripts/configtest.pl" 
+echo	" su -s /bin/sh maia -c /var/lib/maia/scripts/configtest.pl" 
 echo 
 echo	"You may now need to edit firewall to allow http access"
 echo	"and set selinux to permissive to allow maia to operate"

@@ -6,7 +6,7 @@ After = syslog.target nss-lookup.target network.target
 
 [Service]
 Type=forking
-ExecStart = /var/lib/maia/maiad
+ExecStart = /usr/local/sbin/maiad
 Restart = on-failure
 PIDFile=/var/run/maia/maiad.pid
 ExecStartPre=-/usr/bin/mkdir -p /var/run/maia

@@ -96,7 +96,8 @@ $ mkdir -p  /var/lib/maia/tmp
 $ mkdir -p  /var/lib/maia/db
 $ mkdir -p  /var/lib/maia/scripts
 $ mkdir -p  /var/lib/maia/templates
-$ cp maiad /var/lib/maia/
+$ install -o root -g root -m 755 maiad /usr/local/sbin/maiad
+$ ln -sfn /usr/local/sbin/maiad /var/lib/maia/maiad
 $ cp -r scripts/* /var/lib/maia/scripts/
 $ cp -r templates/* /var/lib/maia/templates/
 $ chown -R maia.maia /var/lib/maia/db

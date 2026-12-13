@@ -1,0 +1,114 @@
+Where maiad is installed (Linux)
+================================
+
+maiad is installed as
+
+    /usr/local/sbin/maiad      owned by root, mode 755
+
+and the path it had in earlier releases is kept as a symbolic link:
+
+    /var/lib/maia/maiad -> /usr/local/sbin/maiad
+
+FreeBSD installs have always used /usr/local/sbin/maiad and have no
+link to keep. configtest.pl checks them too (see Checking below).
+
+
+Why
+---
+
+maiad is started as root and gives up root's rights only after it has
+started. /var/lib/maia is the home directory of the unprivileged maia
+user, and that user owns it. Whoever owns a directory can rename and
+replace the files in it, whoever those files belong to. A program that
+root starts therefore should not live there: anything able to act as the
+maia user could put a different program in its place, and root would run
+it at the next start.
+
+Keeping the program in a directory that only root can change removes
+that possibility. It is also where the other system daemons on the host
+have their programs, which is what SELinux and similar mechanisms expect.
+
+
+Compatibility
+-------------
+
+Nothing has to change for scripts, monitoring checks or habits that use
+the old path:
+
+  * /var/lib/maia/maiad still starts maiad.
+  * "cp maiad /var/lib/maia/maiad" still updates maiad; cp writes
+    through the link to the real file.
+  * The maia user's home directory, its ownership and everything else in
+    it are left as they are.
+
+The link is there for compatibility only. It sits in the maia user's
+directory, so it gives no protection to something that starts maiad as
+root through it. Anything that does so (a service unit, an init script,
+a monitoring tool that restarts maiad) should be changed to use
+/usr/local/sbin/maiad. The service unit and the init script in this
+distribution already do.
+
+
+Upgrading an existing installation
+----------------------------------
+
+Run as root, from the unpacked distribution:
+
+    install -o root -g root -m 755 linux/maiad /usr/local/sbin/maiad
+    ln -sfn /usr/local/sbin/maiad /var/lib/maia/maiad
+    cp linux/extras/maiad.service /etc/systemd/system/maiad.service
+    systemctl daemon-reload
+    systemctl restart maiad
+
+Notes:
+
+  * "ln -sfn" replaces the old /var/lib/maia/maiad. Keep a copy first if
+    it has local changes.
+  * If your maiad.service has local changes, edit its ExecStart line
+    instead of copying the file.
+  * Copy the program (install or cp) rather than moving it with mv. On a
+    host with SELinux a moved file keeps the label of the place it came
+    from.
+  * A site with its own AppArmor profile for /var/lib/maia/maiad needs to
+    change the profile to the new path, as profiles apply to the real
+    file.
+
+
+Checking
+--------
+
+configtest.pl reports the state of the install path:
+
+    su -s /bin/sh maia -c /var/lib/maia/scripts/configtest.pl
+
+On FreeBSD the script is /usr/local/share/maia-mailguard/scripts/configtest.pl.
+
+It warns when:
+
+  * /var/lib/maia/maiad is a separate copy rather than the link (for
+    example after an upgrade that replaced the link);
+  * /usr/local/sbin/maiad is not owned by root, or is writable by group
+    or others;
+  * the directory maiad is in, /usr/local/sbin, is not owned by root, or
+    is writable by group or others. Whoever can change that directory can
+    replace maiad, as explained under Why. configtest.pl looks at that
+    one directory only, not at the ones above it.
+
+configtest.pl does not need root, and is best run as the maia user.
+
+A Debian host installed long ago may still have /usr/local and its
+subdirectories owned by root:staff with mode 2775, Debian's old default,
+kept on hosts that have the file /etc/staff-group-for-usr-local. Members
+of the staff group can then replace maiad, and configtest.pl warns that
+/usr/local/sbin is writable by group or others. To give the directory
+the permissions new installs have:
+
+    chown root:root /usr/local/sbin
+    chmod go-w,g-s /usr/local/sbin
+
+Remove /etc/staff-group-for-usr-local too, so that packages stop setting
+up the old permissions.
+
+One thing to avoid: "chown maia /var/lib/maia/maiad" follows the link
+and changes the owner of the real program. A recursive "chown -R" on
+/var/lib/maia does not. configtest.pl reports it if it happens.

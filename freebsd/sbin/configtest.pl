@@ -90,6 +90,7 @@
     sub decode_version_string($);
     sub get_single_value_from_db($$$);
     sub get_module_filepath($);
+    sub maiad_layout_warnings($$);
 
     # name of this script
     my $script_name = "configtest";
@@ -127,6 +128,9 @@
         # maiad runs this decoder on parts of incoming mail
         {component => "Convert::UUlib", type => "module", regexp => "", minver => "1.6",
          reason => "required by Maia Mailguard; versions before 1.6 have known memory-safety bugs"},
+
+        {component => "Crypt::Blowfish", type => "module", regexp => "", minver => "",
+         reason => "Maia Mailguard's optional encryption of stored mail (\$key_file) requires this"},
 
         {component => "Crypt::OpenSSL::RSA", type => "module", regexp => "", minver => "",
          reason => "SpamAssassin's optional DKIM plugin requires this"},
@@ -347,6 +351,23 @@
         }
     }
 
+    # Install layout: maiad is started as root, so it is expected at
+    # /usr/local/sbin/maiad, owned by root, in a directory that only root
+    # can change (see docs/maiad-install-path.txt).  The second path is
+    # where earlier Linux releases installed it, in Maia's own directory:
+    # a Linux install keeps a symbolic link to the program there, and a
+    # FreeBSD install has never had anything there.
+    {
+        my @layout = maiad_layout_warnings('/usr/local/sbin/maiad',
+                                           '/usr/local/share/maia-mailguard/maiad');
+        foreach my $warning (@layout) {
+            printf("%-" . COLUMN_1_WIDTH . "s : %s\n", "maiad install path",
+                   "WARNING : " . $warning);
+        }
+        printf("%-" . COLUMN_1_WIDTH . "s : %s\n", "maiad install path", "OK")
+            if (!@layout && -e '/usr/local/sbin/maiad');
+    }
+
     if ($have_dbi && ($have_dbd_mysql || $have_dbd_pg)) {
 
         my $dbh, $dbtype, $dbversion;
@@ -460,6 +481,45 @@
         my($module, $version, $message) = @_;
 
         printf("%-" . COLUMN_1_WIDTH . "s : %" . COLUMN_2_WIDTH . "s : %s\n", $module, $version, $message);
+    }
+
+
+    # Returns a list of warnings about where maiad is installed, given
+    # its expected path and the path it had in earlier Linux releases.
+    # Returns an empty list when there is nothing to report, also on a
+    # host that does not have maiad at all.  Only the program and its own
+    # directory are looked at: whoever can change that directory can
+    # replace the program in it, whoever owns the file.
+    sub maiad_layout_warnings($$) {
+        my ($program, $old_path) = @_;
+        my @warnings = ();
+
+        if (-l $old_path) {
+            push(@warnings, "$old_path is a link to a file that does not exist")
+                if (!-e $old_path);
+        } elsif (-e $old_path) {
+            push(@warnings, "$old_path is a separate copy of maiad, " .
+                            "expected a symbolic link to $program");
+        }
+        if (-e $program) {
+            my @st = stat($program);
+            push(@warnings, "$program is not owned by root") if ($st[4] != 0);
+            push(@warnings, "$program is writable by group or others")
+                if ($st[2] & 022);
+
+            my $dir = dirname($program);
+            my @dir_st = stat($dir);
+            if (@dir_st) {
+                push(@warnings, "directory $dir is not owned by root")
+                    if ($dir_st[4] != 0);
+                push(@warnings, "directory $dir is writable by group or others")
+                    if ($dir_st[2] & 022);
+            }
+        } elsif (-e $old_path) {
+            push(@warnings, "$program not found");
+        }
+
+        return @warnings;
     }
 
 
