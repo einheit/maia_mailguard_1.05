@@ -2,6 +2,95 @@
 
 
     /*
+     * stats_row(): Makes sure the account has its row in maia_stats, which
+     *              holds its statistics: every count 0 and the dates empty
+     *              until something is added. Two pages (or a page and
+     *              maiad) can make it at the same moment; the INSERT that
+     *              comes second is refused, as user_id is the table's key,
+     *              and the row is there all the same.
+     */
+function stats_row($user_id)
+{
+    global $dbh;
+
+    $sth = $dbh->prepare("SELECT user_id FROM maia_stats WHERE user_id = ?");
+    $sth->execute(array($user_id));
+    if ($sth->fetch()) {
+        return;
+    }
+    try {
+        $sth = $dbh->prepare("INSERT INTO maia_stats (user_id) VALUES (?)");
+        $sth->execute(array($user_id));
+    } catch (PDOException $e) {
+        $sth = $dbh->prepare("SELECT user_id FROM maia_stats WHERE user_id = ?");
+        $sth->execute(array($user_id));
+        if (!$sth->fetch()) {
+            throw $e;   // not made by someone else: a real error
+        }
+    }
+}
+
+
+    /*
+     * stats_merge(): Adds items to an account's statistics of one kind
+     *                (ham, spam, fp, fn, virus, ...): $add gives their
+     *                number (items), total_size, oldest and newest date,
+     *                smallest and largest size and, for the kinds with a
+     *                score, total_score, lowest and highest. One item is
+     *                one of each; another account's statistics of that
+     *                kind are merged the same way.
+     *
+     *                One UPDATE does it, so that what maiad or another page
+     *                adds at the same time is not lost, as it was when the
+     *                numbers were read first and new ones written back.
+     *                Where the account has none of the kind yet, the items
+     *                added give every column. The count is set last:
+     *                MySQL gives a later column the value an earlier one
+     *                has just been set to, PostgreSQL the old one, and no
+     *                other column here reads one set before it.
+     */
+function stats_merge($user_id, $kind, $add)
+{
+    global $dbh;
+
+    if (empty($add['items'])) {
+        return;
+    }
+    $first = "total_" . $kind . "_items = 0";
+    $set = array("total_" . $kind . "_size = CASE WHEN $first THEN ? ELSE total_" . $kind . "_size + ? END");
+    $args = array($add['total_size'], $add['total_size']);
+    $dates = array("oldest" => ">", "newest" => "<");
+    foreach ($dates as $end => $later) {
+        if (isset($add[$end]) && $add[$end] !== "") {
+            $column = $end . "_" . $kind . "_date";
+            $set[] = "$column = CASE WHEN $first OR $column IS NULL OR $column $later ? THEN ? ELSE $column END";
+            array_push($args, $add[$end], $add[$end]);
+        }
+    }
+    $ends = array("smallest_" . $kind . "_size" => array("smallest", ">"),
+                  "largest_" . $kind . "_size" => array("largest", "<"));
+    if (in_array($kind, array("suspected_ham", "ham", "suspected_spam", "spam", "fp", "fn"))) {
+        $set[] = "total_" . $kind . "_score = CASE WHEN $first THEN ? ELSE total_" . $kind . "_score + ? END";
+        array_push($args, $add['total_score'], $add['total_score']);
+        $ends["lowest_" . $kind . "_score"] = array("lowest", ">");
+        $ends["highest_" . $kind . "_score"] = array("highest", "<");
+    }
+    foreach ($ends as $column => $end) {
+        $set[] = "$column = CASE WHEN $first OR $column " . $end[1] . " ? THEN ? ELSE $column END";
+        array_push($args, $add[$end[0]], $add[$end[0]]);
+    }
+    $set[] = "total_" . $kind . "_items = total_" . $kind . "_items + ?";
+    $args[] = $add['items'];
+    $args[] = $user_id;
+
+    stats_row($user_id);
+    $sth = $dbh->prepare("UPDATE maia_stats SET " . implode(", ", $set) . " WHERE user_id = ?");
+    $sth->execute($args);
+}
+
+
+
+    /*
      * update_mail_stats(): Recalculate the statistics of the specified
      *                      type (suspected spam/ham), to ensure their
      *                      integrity after items of this type have been
@@ -41,66 +130,34 @@ function update_mail_stats($user_id, $type)
 
         if ($row = $sth->fetch()) {
 
-            $sth2 = $dbh->prepare("SELECT user_id FROM maia_stats WHERE user_id = ?");
-            $sth2->execute(array($user_id));
-            sql_check($sth2, "update_mail_stats", $sth2);
-
-            // User already has a stats record, update it.
-            if ($sth2->fetch()) {
-                $updatesth = $dbh->prepare(
-                    "UPDATE maia_stats SET oldest_" . $type . "_date = ?, " .
-                                                  "newest_" . $type . "_date = ?, " .
-                                                  "lowest_" . $type . "_score = ?, " .
-                                                  "highest_" . $type . "_score = ?, " .
-                                                  "total_" . $type . "_score = ?, " .
-                                                  "smallest_" . $type . "_size = ?, " .
-                                                  "largest_" . $type . "_size = ?, " .
-                                                  "total_" . $type . "_size = ?, " .
-                                                  "total_" . $type . "_items = ? " .
-                            "WHERE user_id = ?"
-                );
-                $updatesth->execute(
-                    array($row["mindate"],
-                                             $row["maxdate"],
-                                             (isset($row["minscore"]) ? $row["minscore"] : 0),
-                                             (isset($row["maxscore"]) ? $row["maxscore"] : 0),
-                                             (isset($row["totalscore"]) ? $row["totalscore"] : 0),
-                                             (isset($row["minsize"]) ? $row["minsize"] : 0),
-                                             (isset($row["maxsize"]) ? $row["maxsize"] : 0),
-                                             (isset($row["totalsize"]) ? $row["totalsize"] : 0),
-                                             (isset($row["items"]) ? $row["items"] : 0),
-                                             $user_id)
-                );
-                  sql_check($sth, "update_mail_stats", $updatesth);
-
-                // User doesn't have a stats record yet, create a new one for him.
-            } else {
-                $insertsth = $dbh->prepare(
-                    "INSERT INTO maia_stats (oldest_" . $type . "_date, " .
-                                                  "newest_" . $type . "_date, " .
-                                                  "lowest_" . $type . "_score, " .
-                                                  "highest_" . $type . "_score, " .
-                                                  "total_" . $type . "_score, " .
-                                                  "smallest_" . $type . "_size, " .
-                                                  "largest_" . $type . "_size, " .
-                                                  "total_" . $type . "_size, " .
-                                                  "total_" . $type . "_items, " .
-                                                  "user_id) " .
-                          "VALUES (?,?,?,?,?,?,?,?,?,?)"
-                );
-                $insertsth->execute(
-                    array($row["mindate"],
-                                           $row["maxdate"],
-                                           (isset($row["minscore"]) ? $row["minscore"] : 0),
-                                           (isset($row["maxscore"]) ? $row["maxscore"] : 0),
-                                           (isset($row["totalscore"]) ? $row["totalscore"] : 0),
-                                           (isset($row["minsize"]) ? $row["minsize"] : 0),
-                                           (isset($row["maxsize"]) ? $row["maxsize"] : 0),
-                                           (isset($row["totalsize"]) ? $row["totalsize"] : 0),
-                                           (isset($row["items"]) ? $row["items"] : 0),
-                                           $user_id)
-                );
-            }
+            // (the row first: made here at the same moment as elsewhere,
+            // it was made twice and the second INSERT refused)
+            stats_row($user_id);
+            $updatesth = $dbh->prepare(
+                "UPDATE maia_stats SET oldest_" . $type . "_date = ?, " .
+                                              "newest_" . $type . "_date = ?, " .
+                                              "lowest_" . $type . "_score = ?, " .
+                                              "highest_" . $type . "_score = ?, " .
+                                              "total_" . $type . "_score = ?, " .
+                                              "smallest_" . $type . "_size = ?, " .
+                                              "largest_" . $type . "_size = ?, " .
+                                              "total_" . $type . "_size = ?, " .
+                                              "total_" . $type . "_items = ? " .
+                        "WHERE user_id = ?"
+            );
+            $updatesth->execute(
+                array($row["mindate"],
+                                         $row["maxdate"],
+                                         (isset($row["minscore"]) ? $row["minscore"] : 0),
+                                         (isset($row["maxscore"]) ? $row["maxscore"] : 0),
+                                         (isset($row["totalscore"]) ? $row["totalscore"] : 0),
+                                         (isset($row["minsize"]) ? $row["minsize"] : 0),
+                                         (isset($row["maxsize"]) ? $row["maxsize"] : 0),
+                                         (isset($row["totalsize"]) ? $row["totalsize"] : 0),
+                                         (isset($row["items"]) ? $row["items"] : 0),
+                                         $user_id)
+            );
+              sql_check($sth, "update_mail_stats", $updatesth);
         }
     }
 }
@@ -122,128 +179,18 @@ function record_mail_stats($euid, $mail_ids, $type)
         $res = $sth->execute(array($mail_id));
 
         if ($row = $sth->fetch()) {
-              $mail_received_date = $row["received_date"];
-              $mail_size = $row["size"];
-              $mail_score = (isset($row["score"]) ? $row["score"] : 0);
-
-            $sth2 = $dbh->prepare(
-                "SELECT oldest_" . $type . "_date, " .
-                               "newest_" . $type . "_date, " .
-                               "lowest_" . $type . "_score, " .
-                               "highest_" . $type . "_score, " .
-                               "total_" . $type . "_score, " .
-                               "smallest_" . $type . "_size, " .
-                               "largest_" . $type . "_size, " .
-                               "total_" . $type . "_size, " .
-                               "total_" . $type . "_items " .
-                "FROM maia_stats WHERE user_id = ?"
+            $mail_score = (isset($row["score"]) ? $row["score"] : 0);
+            stats_merge(
+                $euid, $type, array("items" => 1,
+                                    "total_size" => $row["size"],
+                                    "oldest" => $row["received_date"],
+                                    "newest" => $row["received_date"],
+                                    "smallest" => $row["size"],
+                                    "largest" => $row["size"],
+                                    "total_score" => $mail_score,
+                                    "lowest" => $mail_score,
+                                    "highest" => $mail_score)
             );
-              $res2 = $sth2->execute(array($euid));
-
-            if ($row2 = $sth2->fetch()) {
-                $oldest_date = $row2["oldest_" . $type . "_date"];
-                $newest_date = $row2["newest_" . $type . "_date"];
-                $lowest_score = $row2["lowest_" . $type . "_score"];
-                $highest_score = $row2["highest_" . $type . "_score"];
-                $total_score = $row2["total_" . $type . "_score"];
-                $smallest_size = $row2["smallest_" . $type . "_size"];
-                $largest_size = $row2["largest_" . $type . "_size"];
-                $total_size = $row2["total_" . $type . "_size"];
-                $total_items = $row2["total_" . $type . "_items"];
-
-                if ($total_items == 0) {
-                    $oldest_date = $mail_received_date;
-                    $newest_date = $mail_received_date;
-                    $lowest_score = $mail_score;
-                    $highest_score = $mail_score;
-                    $total_score = $mail_score;
-                    $smallest_size = $mail_size;
-                    $largest_size = $mail_size;
-                    $total_size = $mail_size;
-                    $total_items = 1;
-                } else {
-                    if ($oldest_date == null || $mail_received_date < $oldest_date) {
-                        $oldest_date = $mail_received_date;
-                    }
-                    if ($mail_received_date > $newest_date) {
-                        $newest_date = $mail_received_date;
-                    }
-                    if ($mail_score < $lowest_score) {
-                        $lowest_score = $mail_score;
-                    }
-                    if ($mail_score > $highest_score) {
-                        $highest_score = $mail_score;
-                    }
-                    $total_score += $mail_score;
-                    if ($mail_size < $smallest_size) {
-                        $smallest_size = $mail_size;
-                    }
-                    if ($mail_size > $largest_size) {
-                        $largest_size = $mail_size;
-                    }
-                    $total_size += $mail_size;
-                    $total_items++;
-                }
-                $sthu = $dbh->prepare(
-                    "UPDATE maia_stats SET oldest_" . $type . "_date = ?, " .
-                                                "newest_" . $type . "_date = ?, " .
-                                                "lowest_" . $type . "_score = ?, " .
-                                                "highest_" . $type . "_score = ?, " .
-                                                "total_" . $type . "_score = ?, " .
-                                                "smallest_" . $type . "_size = ?, " .
-                                                "largest_" . $type . "_size = ?, " .
-                                                "total_" . $type . "_size = ?, " .
-                                                "total_" . $type . "_items = ? " .
-                    "WHERE user_id = ?"
-                );
-                $sthu->execute(
-                    array($oldest_date,
-                                           $newest_date,
-                                           $lowest_score,
-                                           $highest_score,
-                                           $total_score,
-                                           $smallest_size,
-                                           $largest_size,
-                                           $total_size,
-                                           $total_items,
-                    $euid)
-                );
-
-            } else {
-                $oldest_date = $mail_received_date;
-                $newest_date = $mail_received_date;
-                $lowest_score = $mail_score;
-                $highest_score = $mail_score;
-                $total_score = $mail_score;
-                $smallest_size = $mail_size;
-                $largest_size = $mail_size;
-                $total_size = $mail_size;
-                $sthi = $dbh->prepare(
-                    "INSERT INTO maia_stats (oldest_" . $type . "_date, " .
-                                        "newest_" . $type . "_date, " .
-                                        "lowest_" . $type . "_score, " .
-                                        "highest_" . $type . "_score, " .
-                                        "total_" . $type . "_score, " .
-                                        "smallest_" . $type . "_size, " .
-                                        "largest_" . $type . "_size, " .
-                                        "total_" . $type . "_size, " .
-                                        "total_" . $type . "_items, " .
-                                        "user_id) " .
-                    "VALUES (?,?,?,?,?,?,?,?,1,?)"
-                );
-                $sthi->execute(
-                    array($oldest_date,
-                                 $newest_date,
-                                 $lowest_score,
-                                 $highest_score,
-                                 $total_score,
-                                 $smallest_size,
-                                 $largest_size,
-                                 $total_size,
-                                 $euid)
-                );
-
-            }
         }
     }
 }
