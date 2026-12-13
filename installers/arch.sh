@@ -187,11 +187,15 @@ if [ $DB_INST -eq 1 ]; then
   stage "Creating the maia database"
   # mariadb, not mariadb-lts: the Perl DBD packages need mariadb-libs, which
   # mariadb-lts's libraries conflict with
+  # mariadb-install-db makes anonymous accounts, which MariaDB prefers to
+  # maia's own when maia connects from localhost; they are dropped
   pacman -S --noconfirm mariadb && \
   sleep 1 && \
-  mariadb-install-db --user=mysql --basedir=/usr --datadir=/var/lib/mysql && \
+  mariadb-install-db --user=mysql --basedir=/usr --datadir=/var/lib/mysql --skip-test-db && \
   sleep 1 && \
   systemctl enable --now mariadb && \
+  sleep 1 && \
+  mariadb -N -e "SELECT CONCAT('DROP USER ''''@''', Host, ''';') FROM mysql.user WHERE User = ''" | mariadb && \
   sleep 1 && \
   mariadb-admin create maia && \
   sleep 1 && \
@@ -236,7 +240,6 @@ stage "Installing the PHP modules"
 pacman -S --noconfirm base-devel
 pacman -S --noconfirm php php-fpm php-gd
 pacman -S --noconfirm  php-pgsql
-pacman -S --noconfirm  php-mysql
 
 arch-pear-install.sh
 
