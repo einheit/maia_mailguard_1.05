@@ -310,6 +310,9 @@ ok "stage 2 complete"
 
 stage "Setting up Postfix"
 # call postfix setup script
+# Arch's postfix package does not build the aliases database, and without
+# it Postfix refuses every local recipient with "Temporary lookup failure"
+newaliases
 systemctl enable postfix
 systemctl start postfix
 postfix-setup.sh
