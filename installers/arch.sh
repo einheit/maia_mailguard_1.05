@@ -226,20 +226,17 @@ pacman -S --noconfirm  php-mysql
 
 arch-pear-install.sh
 
-echo "stop here and open a session as a non-root user"
-echo "and run the following commands, if yay is not already installed:"
-echo " git clone https://aur.archlinux.org/yay.git"
-echo " cd yay"
-echo " makepkg -si"
-echo
-echo " then return to the original session and hit <ENTER> to continue"
-read junk
+# Smarty 3 is only in the AUR, which needed yay and a session as another
+# user. The copy in files/ is used instead, as on the EL 10 systems; it is
+# where arch-fix-smarty-path.sh points config.php.
+tar -C /tmp -xzf files/smarty-3.1.34.tar.gz
+mkdir -p /usr/share/php
+rm -rf /usr/share/php/Smarty
+mv /tmp/smarty-3.1.34/libs /usr/share/php/Smarty
+rm -rf /tmp/smarty-3.1.34
 
-yay smarty3 
-ln -s /usr/share/php/smarty3 /usr/share/php/Smarty
-pacman -S libmcrypt
-pecl install mcrypt
-pacman -S libiconv
+pacman -S --noconfirm libmcrypt
+pecl install mcrypt </dev/null
 
 stage "Installing the PEAR modules"
 
