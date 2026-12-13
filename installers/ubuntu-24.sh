@@ -3,28 +3,17 @@
 # ubuntu 24.04 LTS installer
 #
 
-# Unattended install: with MAIA_INSTALL_UNATTENDED=1 in the environment and
-# the parameters in installer.tmpl, nothing is asked, and a step that needs
-# attention stops the install instead of waiting for Enter
-# (see docs/linux-unattended-install.txt).
-UNATTENDED=${MAIA_INSTALL_UNATTENDED:-0}
+OS=`uname | tr '[A-Z]' '[a-z]'`
 
-# wait for Enter, unless the install is unattended
-pause() {
-  [ "$UNATTENDED" = "1" ] || read junk
-}
+# What every installer shares: the unattended mode (see
+# docs/linux-unattended-install.txt), and the messages and their colours.
+if [ ! -f "${OS}/scripts/installer-lib.sh" ]; then
+  echo "Run this installer from the top of the Maia source tree." >&2
+  exit 1
+fi
+. "./${OS}/scripts/installer-lib.sh"
 
-# a step failed: someone at the terminal can look into it and press Enter
-# to go on; an unattended install stops here
-needs_attention() {
-  if [ "$UNATTENDED" = "1" ]; then
-    echo "unattended install: stopping here" >&2
-    exit 1
-  fi
-  read junk
-}
-
-echo 
+stage "Maia Mailguard: the installer for Ubuntu 24.04"
 echo "This install script is for Ubuntu 24.04 LTS using mysql"
 echo "if using postgresql or other DB, you'll need to manually"
 echo "edit configs in /etc/maia/ and ~www/maia/config.php"
@@ -36,11 +25,9 @@ echo "If you wish to use something other than postfix,"
 echo "you will need to install and set up that MTA after"
 echo "the completion of this script, or install manually"
 echo 
-echo -n "<ENTER> to continue or CTRL-C to stop..."
+ask "<ENTER> to continue or CTRL-C to stop..."
 pause
 echo 
-
-OS=`uname | tr '[A-Z]' '[a-z]'`
 
 # set path for the install - 
 PATH=`pwd`/${OS}/scripts:$PATH
@@ -56,9 +43,10 @@ echo "available computing power and network bandwidth."
 echo
 echo "Feel free to take a break!"
 echo
-echo "proceed? "
+ask "proceed? <ENTER> to continue or CTRL-C to stop..."
 pause
 
+stage "Installing the base packages"
 # install stage 1 packages
 
 # suppress dialog boxes for package installs
@@ -86,7 +74,7 @@ apt install -y postfix
 process-changes.sh
 
 #
-echo "now installing packages.."
+stage "Installing packages"
 apt install -y make gcc patch
 apt install -y curl wget telnet
 #
@@ -114,6 +102,7 @@ apt install -y razor
 apt install -y libmail-spf-perl
 apt install -y spamassassin
 apt install -y liblwp-protocol-https-perl
+stage "Installing Perl modules from CPAN"
 #
 #
 # non-interactive cpan installs
@@ -129,6 +118,7 @@ cpanm Crypt::Blowfish
 #cpanm Razor2::Client::Agent
 
 
+stage "Installing ClamAV"
 #
 # clamav - installed before the maia directories are set up, so that the
 # clamav group exists when the temp directory is handed to it below
@@ -146,10 +136,11 @@ if [ -f /etc/apparmor.d/usr.sbin.clamd ] && [ -d /etc/apparmor.d/local ]; then
                   '/var/lib/maia/tmp/** r,' >> /etc/apparmor.d/local/usr.sbin.clamd
   fi
   if command -v apparmor_parser >/dev/null 2>&1; then
-    apparmor_parser -r /etc/apparmor.d/usr.sbin.clamd || echo "could not reload the clamd AppArmor profile"
+    apparmor_parser -r /etc/apparmor.d/usr.sbin.clamd || warn "could not reload the clamd AppArmor profile"
   fi
 fi
 
+stage "Setting up the maia account, maiad and its scripts"
 #
 # add maia user and chown all its files/dirs
 #
@@ -181,9 +172,10 @@ chmod 2775 /var/lib/maia/tmp
 mkdir -p /etc/maia
 cp maia.conf maiad.conf /etc/maia/
 
+stage "Installing maiad's helper programs"
 # maiad helpers
 apt install -y arc arj cabextract lzop pax rpm2cpio
-apt install -y unrar || apt install -y unrar-free || echo "unrar not found"
+apt install -y unrar || apt install -y unrar-free || warn "unrar not found"
 
 # a handy tool for a quick check
 cp -a ${OS}/extras/check-maia-ports.sh /usr/local/bin/
@@ -191,6 +183,7 @@ cp -a ${OS}/extras/check-maia-ports.sh /usr/local/bin/
 # configtest.pl should work now unless installing a local DB server
 
 
+stage "Installing the web server and the web interface"
 #
 # web interface
 #
@@ -216,23 +209,24 @@ if [ $DB_INST -eq 1 ]; then
   maia-grants.sh
   status=$?
   if [ $status -ne 0 ]; then
-    echo "*** problem granting maia privileges - db needs attention ***"
+    fail "problem granting maia privileges - db needs attention"
     needs_attention
   fi
   mysql maia < files/maia-mysql-linux.sql
   status=$?
   if [ $status -ne 0 ]; then
-    echo "*** problem importing maia schema - db needs attention ***"
+    fail "problem importing maia schema - db needs attention"
     needs_attention
   fi
 fi
 
-echo "stage 1 install complete"
+ok "stage 1 complete"
 
 #
 # the database should be working at this point.
 #
 
+stage "Starting ClamAV and maiad"
 # set up and start clamd
 systemctl start clamav-daemon
 systemctl start clamav-freshclam
@@ -247,9 +241,7 @@ cp files/*.cf /etc/mail/spamassassin/
 # maiad does not use spamd, it replaces spamd
 systemctl disable --now spamd
 
-echo
-echo "installing php modules"
-echo
+stage "Installing the PHP modules"
 apt install -y libapache2-mod-php
 apt install -y php-mysql
 apt install -y php-pgsql
@@ -266,9 +258,7 @@ apt install -y php-mcrypt
 apt install -y smarty3
 ln -s /usr/share/php/smarty3/ /usr/share/php/Smarty
 
-echo
-echo "installing pear modules"
-echo
+stage "Installing the PEAR modules"
 
 pear clear-cache
 pear update-channels
@@ -294,8 +284,7 @@ tar -C /var -xvf files/htmlpurifier-4.18.0.tar.gz
 ln -s /var/htmlpurifier-4.18.0 /var/htmlpurifier
 chown -R root:root /var/htmlpurifier*
 
-echo
-echo "preparing php directory"
+stage "Preparing the web interface's folders"
 
 # temp bug workaround
 for i in /var/www/html/maia/themes/*
@@ -310,16 +299,16 @@ mkdir /var/www/cache
 chown www-data:maia /var/www/cache
 chmod 775 /var/www/cache
 
-echo
-echo "reloading http server"
+stage "Restarting the web server"
 apachectl restart
 
 # fix up Mail_mimeDecode
-echo "fixing up Mail_mimedecode"
+stage "Fixing up Mail_mimeDecode"
 fixup-Mail_mimeDecode.sh
 
-echo "stage 2 complete"
+ok "stage 2 complete"
 
+stage "Setting up Postfix"
 # call postfix setup script
 systemctl enable postfix
 systemctl start postfix
@@ -329,7 +318,8 @@ systemctl restart postfix
 
 host=`grep HOST installer.tmpl | awk -F\= '{ print $2 }'`
 
-echo
+stage "The install is done. What to do next:"
+
 echo	"any other site specific MTA configuration can be applied now - "
 echo
 echo

@@ -3,36 +3,23 @@
 # FreeBSD 14 installer
 #
 
+OS=`uname | tr '[A-Z]' '[a-z]'`
+
+# What every installer shares: the unattended mode (see
+# docs/freebsd-unattended-install.txt), and the messages and their colours.
+if [ ! -f "${OS}/scripts/installer-lib.sh" ]; then
+  echo "Run this installer from the top of the Maia source tree." >&2
+  exit 1
+fi
+. "./${OS}/scripts/installer-lib.sh"
+
 DBG=0
 
-# Unattended install: with MAIA_INSTALL_UNATTENDED=1 in the environment and
-# the parameters in installer.tmpl, nothing is asked, and a step that needs
-# attention stops the install instead of waiting for Enter
-# (see docs/freebsd-unattended-install.txt).
-UNATTENDED=${MAIA_INSTALL_UNATTENDED:-0}
-
-# wait for Enter, unless the install is unattended
-pause() {
-  [ "$UNATTENDED" = "1" ] || read junk
-}
-
-# a step failed: someone at the terminal can look into it and press Enter
-# to go on; an unattended install stops here
-needs_attention() {
-  if [ "$UNATTENDED" = "1" ]; then
-    echo "unattended install: stopping here" >&2
-    exit 1
-  fi
-  read junk
-}
-
-echo
+stage "Maia Mailguard: the installer for FreeBSD 14"
 echo "This install script is for FreeBSD 14 and a mysql DB"
 echo "if using postgresql or other DB, you'll need to manually"
 echo "edit the maia/maiad config files & the php config file"
 echo
-
-OS=`uname | tr '[A-Z]' '[a-z]'`
 
 # set path for the install
 PATH=`pwd`/${OS}/scripts:$PATH
@@ -48,9 +35,10 @@ echo "available computing power and network bandwidth."
 echo
 echo "Feel free to take a break!"
 echo
-echo "proceed? "
+ask "proceed? <ENTER> to continue or CTRL-C to stop..."
 pause
 
+stage "Installing the base packages"
 # install stage 1 packages
 pkg update
 pkg install -y git
@@ -70,6 +58,7 @@ if [ $DBG != "0" ]; then
   read junk
 fi
 
+stage "Installing the Perl modules and SpamAssassin"
 pkg install -y p5-Template-Toolkit p5-Archive-Zip \
   p5-BerkeleyDB p5-Convert-TNEF p5-Convert-UUlib \
   p5-Crypt-Blowfish p5-Crypt-OpenSSL-RSA p5-DBI p5-DBD-mysql p5-DBD-Pg \
@@ -85,6 +74,7 @@ pkg install -y p5-Template-Toolkit p5-Archive-Zip \
   # needed for maiadbtool
   cpanm Net/LDAP/LDIF.pm
 
+stage "Setting up the vscan account, maiad and its scripts"
 # create vscan account 
 pw user add vscan -c "Scanning Virus Account" -d /var/maiad -m -s /bin/sh
 
@@ -118,13 +108,14 @@ cp maia.conf /usr/local/etc/maia-mailguard/maia.conf
 cp maiad.conf /usr/local/etc/maia-mailguard/maiad.conf
 cp ${OS}/etc/maiad.rc /usr/local/etc/rc.d/maiad
 
+stage "Installing maiad's helper programs"
 # maiad helpers
 pkg install -y arc arj lha lzop nomarch rar unrar \
  unarj zoo unzoo cabextract ripole rpm2cpio
 
+stage "Installing ClamAV"
 # clamav anti virus 
 pkg install -y clamav
-echo "updating clam AV database..."
 freshclam
 sigtool -V
 
@@ -135,7 +126,7 @@ DB_INST=`expr $DBINST`
 ### work needed ###
 # install mysql server if called for -
 if [ $DB_INST -eq 1 ]; then
-  echo "creating maia database..."
+  stage "Creating the maia database"
   pkg install -y mysql84-server
   echo 'mysql_enable="YES"' >> /etc/rc.conf
   service mysql-server start
@@ -144,18 +135,18 @@ if [ $DB_INST -eq 1 ]; then
   maia-grants.sh
   status=$?
   if [ $status -ne 0 ]; then
-    echo "*** problem granting maia privileges - db needs attention ***"
+    fail "problem granting maia privileges - db needs attention"
     needs_attention
   fi
   mysql maia < files/maia-mysql-freebsd.sql
   status=$?
   if [ $status -ne 0 ]; then
-    echo "*** problem importing maia schema - db needs attention ***"
+    fail "problem importing maia schema - db needs attention"
     needs_attention
   fi
 fi
 
-echo "stage 1 install complete"
+ok "stage 1 complete"
 
 #
 # the database should be working at this point.
@@ -165,16 +156,17 @@ cp files/*.cf /usr/local/etc/mail/spamassassin/
 
 # FreeBSD's spamassassin package comes without rules. Until sa-update has
 # fetched them SpamAssassin scores every message 0, and no spam is found.
-echo "fetching the SpamAssassin rules..."
+stage "Fetching the SpamAssassin rules"
 sa-update
 status=$?
 if [ $status -gt 1 ]; then
-  echo "*** sa-update failed (status $status): SpamAssassin has no rules ***"
-  echo "*** run sa-update once the problem is solved, then restart maiad ***"
+  warn "sa-update failed (status $status): SpamAssassin has no rules"
+  warn "run sa-update once the problem is solved, then restart maiad"
 fi
 
 /usr/local/share/maia-mailguard/scripts/load-sa-rules.pl
 
+stage "Installing the web server and the web interface"
 #
 # install the web stuff
 #
@@ -198,7 +190,7 @@ pkg install -y php83 php83-bcmath php83-ctype php83-gd php83-iconv \
 # FreeBSD renamed the package from php83-pecl-mcrypt to php83-mcrypt in
 # November 2026; package sets from before that still have the old name.
 pkg install -y php83-mcrypt || pkg install -y php83-pecl-mcrypt || \
-  echo "*** no mcrypt package found: Maia runs without it ***"
+  warn "no mcrypt package found: Maia runs without it"
 
 # link Smarty
 ln -s /usr/local/share/smarty3-php83/ /usr/local/share/php/Smarty
@@ -215,8 +207,7 @@ tar -C /var -xf files/htmlpurifier-4.18.0.tar.gz
 ln -s /var/htmlpurifier-4.18.0 /var/htmlpurifier
 chown -R root:wheel /var/htmlpurifier*
 
-echo
-echo "preparing php directory"
+stage "Preparing the web interface's folders"
 
 # temp bug workaround
 for i in /usr/local/www/maia-mailguard/themes/*
@@ -275,6 +266,7 @@ do
     grep $item $TGT || echo "$item=yes" >> $TGT
 done
 
+stage "Setting up Postfix"
 # call postfix setup script
 postfix-setup.sh
 
@@ -316,7 +308,7 @@ maia    unix    -       -       n       -       2       lmtp
 " >> /usr/local/etc/postfix/master.cf
 fi
 
-echo "starting/restarting services"
+stage "Starting the services"
 for i in apache24 php_fpm postfix maiad clamav_clamd clamav_freshclam mysql
 do
     present=`grep $i /etc/rc.conf | grep yes`
@@ -326,12 +318,13 @@ do
     fi
 done
 
-echo "stage 2 complete"
+ok "stage 2 complete"
 
 
 host=`grep HOST installer.tmpl | awk -F\= '{ print $2 }'`
 
-echo
+stage "The install is done. What to do next:"
+
 echo    "any other site specific MTA configuration can be applied now - "
 echo
 echo
