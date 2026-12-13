@@ -12136,6 +12136,8 @@ sub store_dbh($$$) {
   my($self, $dbh, $select_clause) = @_;
   $self->{dbh} = $dbh;  # save DBI handle
   $self->{select_clause} = $select_clause;
+  # statements prepared on an earlier connection are of no use on this one
+  delete $self->{$_}  for grep { /^sth\d+\z/ } keys %$self;
   $self->clear_cache;   # let's start afresh just in case
   $self;
 }
@@ -12174,8 +12176,8 @@ sub clear_cache {
 # The domain part is always lowercased when constructing a key,
 # the localpart is lowercased unless $localpart_is_case_sensitive is true.
 #
-sub lookup_sql($$$;$) {
-  my($self, $addr,$get_all,$extra_args) = @_;
+sub lookup_sql($$$;$$) {
+  my($self, $addr,$get_all,$extra_args,$retrying) = @_;
   local ($1);
   my(@matchingkey,@result);
   if (!defined $extra_args &&
@@ -12266,9 +12268,15 @@ sub lookup_sql($$$;$) {
     do_log(-1, "lookup_sql: $DBI::err, $DBI::errstr");
     if (!$sth) {}
     elsif ($sth->err eq '2006' || $sth->errstr =~ /\bserver has gone away\b/ ||
-           $sth->err eq '2013' || $sth->errstr =~ /\bLost connection to\b/) {
+           $sth->err eq '2013' || $sth->errstr =~ /\bLost connection to\b/ ||
+           !eval { $self->{dbh}->ping }) {
+      # The connection is gone. This process keeps it from one message to
+      # the next, so a restart of the SQL server closes it under us; with
+      # PostgreSQL every lookup on it failed from then on. Connect again, and
+      # try the lookup once more on a new connection.
       do_log(-1,"NOTICE: Disconnected from SQL server");
-      $sql_connected = 0;  $self->{dbh}->disconnect;  $self->{dbh} = undef;
+      $sql_connected = 0;  eval { $self->{dbh}->disconnect };  $self->{dbh} = undef;
+      return $self->lookup_sql($addr, $get_all, $extra_args, 1)  if !$retrying;
     }
     die $err;
   }
