@@ -219,6 +219,17 @@ ok "stage 1 complete"
 # the database should be working at this point.
 #
 
+# Arch's spamassassin package comes without rules, as FreeBSD's does. Until
+# sa-update has fetched them SpamAssassin scores every message 0, and no
+# spam is found.
+stage "Fetching the SpamAssassin rules"
+sa-update
+status=$?
+if [ $status -gt 1 ]; then
+  warn "sa-update failed (status $status): SpamAssassin has no rules"
+  warn "run sa-update once the problem is solved, then restart maiad"
+fi
+
 stage "Starting ClamAV and maiad"
 # set up and start clamd
 systemctl enable --now clamav-daemon
