@@ -569,6 +569,8 @@
                                   "o spam sospetto q comunque verrà utilizzato direttamente per calcolare gli oggetti presenti " .
                                   "negli archivi/area Quarantena.";
 
-
-
+    // Missing from this language: in English until translated.
+    $lang['adminhelp_domain_transport'] = '<b>%s</b> displays a form to set a SMTP Transport host. If you have an SMTP server set to check the maia_domains table, it can use routing_domain and transport columns to route the email after scanning.';
+    $lang['adminhelp_themes'] = '<b>%s</b> shows the currently activated themes.  Themes may be made unavailable to users by uninstalling them here.  Be aware that if a user is using a theme that is uninstalled, the theme used for the system default user (@.) will be set for the user.  Also, the theme used by the system default (@.) user cannot be uninstalled, as it is used for the initial login screen.  To change the login screen, simply change the theme in the system default (@.) domain settings page.';
+    $lang['adminhelp_install_themes'] = '<b>%s</b> activates themes that have been unpacked in the themes folder.';
 ?>

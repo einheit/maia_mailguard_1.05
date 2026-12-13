@@ -91,6 +91,17 @@
     require_once "./locale/$display_language/adminstats.php";
     require_once "./locale/$display_language/adminsystem.php";
     require_once "./locale/$display_language/adminhelp.php";
+    // The transport heading is in the Settings page's strings in most
+    // languages; that file is not loaded whole, as it names other things
+    // the same way.
+if (!isset($lang['header_transport'])) {
+    $settings_strings = (function ($file) {
+        $lang = array();
+        include $file;
+        return $lang;
+    })("./locale/$display_language/settings.php");
+    $lang['header_transport'] = isset($settings_strings['header_transport']) ? $settings_strings['header_transport'] : "Set SMTP Transport Host";
+}
 
     require_once "smarty.php";
     
@@ -112,7 +123,7 @@ if (!is_an_administrator($uid)) {
     $lang['adminhelp_impersonate'] = sprintf(
         $lang['adminhelp_impersonate'], 
         sprintf($lang['text_user_found'], "1"),
-        '<a href="adminindex.php' . $sid . '">[' . $lang['menu_admin'] . ']</a>'
+        '<a href="admindex.php' . $sid . '">[' . $lang['menu_admin'] . ']</a>'
     );
     $lang['adminhelp_domain_administration'] = sprintf($lang['adminhelp_domain_administration'], $lang['header_domains_menu']);
     $lang['adminhelp_add_domain'] = sprintf($lang['adminhelp_add_domain'], $lang['header_add_domain']);

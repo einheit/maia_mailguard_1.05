@@ -280,4 +280,13 @@
     $lang['text_cannot_decrypt'] = "This message is stored encrypted and cannot be decrypted here. " .
                                    "The administrator can check the encryption key file in the system settings " .
                                    "and PHP's mcrypt support on the configuration test page.";
-    ?>
+    
+
+    // Missing from this language: in English until translated.
+    $lang['menu_welcome'] = 'Welcome';
+    $lang['powered_by'] = 'Powered by Maia Mailguard - https://github.com/einheit/maia_mailguard_1.05';
+    $lang['text_activate_javascript'] = 'Please activate javascript.';
+    $lang['text_truncate_subject'] = 'Trim non-email lines to: (characters)';
+    $lang['text_truncate_email'] = 'Trim email lines to: (characters)';
+    $lang['text_no_description'] = '(No description provided)';
+?>

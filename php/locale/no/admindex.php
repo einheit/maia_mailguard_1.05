@@ -87,4 +87,7 @@
     $lang['menu_system'] =  "Systemkonfigurasjon";
     $lang['menu_statistics'] =  "Statistikk";
     $lang['menu_help'] =  "Hjelp";
+
+    // Missing from this language: in English until translated.
+    $lang['menu_themes'] = 'Themes';
 ?>

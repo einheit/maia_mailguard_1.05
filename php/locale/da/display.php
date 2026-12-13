@@ -285,4 +285,85 @@
     $lang['text_cannot_decrypt'] = "This message is stored encrypted and cannot be decrypted here. " .
                                    "The administrator can check the encryption key file in the system settings " .
                                    "and PHP's mcrypt support on the configuration test page.";
-    ?>
+    
+
+    // Missing from this language: in English until translated.
+    $lang['text_false_positive'] = 'False Positive';
+    $lang['text_false_negative'] = 'False Negative';
+    $lang['text_activate_javascript'] = 'Please activate javascript.';
+    $lang['text_no_description'] = '(No description provided)';
+    $lang['header_size'] = 'Size';
+    $lang['header_bandwidth'] = 'Bandwidth';
+    $lang['header_cost'] = 'Cost';
+    $lang['header_items'] = 'Items';
+    $lang['array_largest_size'] = array (
+  'ham' => 'Largest non-spam size',
+  'suspected_ham' => 'Largest unconfirmed non-spam size',
+  'suspected_spam' => 'Largest suspected spam size',
+  'spam' => 'Largest spam size',
+  'virus' => 'Largest virus size',
+  'fp' => 'Largest false positive size',
+  'fn' => 'Largest false negative size',
+  'wl' => 'Largest whitelisted item size',
+  'bl' => 'Largest blacklisted item size',
+  'bad_header' => 'Largest bad header item size',
+  'banned_file' => 'Largest banned file item size',
+  'oversized' => 'Largest oversized item size',
+);
+    $lang['array_smallest_size'] = array (
+  'ham' => 'Smallest non-spam size',
+  'suspected_ham' => 'Smallest unconfirmed non-spam size',
+  'suspected_spam' => 'Smallest suspected spam size',
+  'spam' => 'Smallest spam size',
+  'virus' => 'Smallest virus size',
+  'fp' => 'Smallest false positive size',
+  'fn' => 'Smallest false negative size',
+  'wl' => 'Smallest whitelisted item size',
+  'bl' => 'Smallest blacklisted item size',
+  'bad_header' => 'Smallest bad header item size',
+  'banned_file' => 'Smallest banned file item size',
+  'oversized' => 'Smallest oversized item size',
+);
+    $lang['array_average_size'] = array (
+  'ham' => 'Average non-spam size',
+  'suspected_ham' => 'Average unconfirmed non-spam size',
+  'suspected_spam' => 'Average suspected spam size',
+  'spam' => 'Average spam size',
+  'virus' => 'Average virus size',
+  'fp' => 'Average false positive size',
+  'fn' => 'Average false negative size',
+  'wl' => 'Average whitelisted item size',
+  'bl' => 'Average blacklisted item size',
+  'bad_header' => 'Average bad header item size',
+  'banned_file' => 'Average banned file item size',
+  'oversized' => 'Average oversized item size',
+);
+    $lang['array_bandwidth'] = array (
+  'ham' => 'Non-spam bandwidth',
+  'suspected_ham' => 'Unconfirmed non-spam bandwidth',
+  'suspected_spam' => 'Suspected spam bandwidth',
+  'spam' => 'Spam bandwidth',
+  'virus' => 'Virus bandwidth',
+  'fp' => 'False positive bandwidth',
+  'fn' => 'False negative bandwidth',
+  'wl' => 'Whitelisted item bandwidth',
+  'bl' => 'Blacklisted item bandwidth',
+  'bad_header' => 'Bad header item bandwidth',
+  'banned_file' => 'Banned file item bandwidth',
+  'oversized' => 'Oversized item bandwidth',
+);
+    $lang['array_cost'] = array (
+  'ham' => 'Non-spam bandwidth cost',
+  'suspected_ham' => 'Unconfirmed non-spam bandwidth cost',
+  'suspected_spam' => 'Suspected spam bandwidth cost',
+  'spam' => 'Spam bandwidth cost',
+  'virus' => 'Virus bandwidth cost',
+  'fp' => 'False positive bandwidth cost',
+  'fn' => 'False negative bandwidth cost',
+  'wl' => 'Whitelisted item bandwidth cost',
+  'bl' => 'Blacklisted item bandwidth cost',
+  'bad_header' => 'Bad header item bandwidth cost',
+  'banned_file' => 'Banned file item bandwidth cost',
+  'oversized' => 'Oversized item bandwidth cost',
+);
+?>

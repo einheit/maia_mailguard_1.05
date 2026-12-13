@@ -60,7 +60,7 @@
 
 <tr>
 <td class="menubanner" align="center">{$lang.header_install_language}&nbsp;
-<font size="3"><a href="adminhelp.php#install_language{$sid}" target="new">[?]</a></font>
+<font size="3"><a href="adminhelp.php#install_languages{$sid}" target="new">[?]</a></font>
 </td>
 </tr>
 
