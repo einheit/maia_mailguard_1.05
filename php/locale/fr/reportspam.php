@@ -113,4 +113,6 @@
     $lang['link_report_spam'] =  "Retour au menu du cache des courriels sains";
     $lang['link_welcome'] = "Retour &agrave; la page d'accueil";
 
+    // Missing from this language: in English until translated.
+    $lang['text_message_resent'] = '%d message(s) were (re)delivered and left in the message cache';
 ?>

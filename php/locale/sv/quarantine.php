@@ -133,4 +133,8 @@
     $lang['link_next'] =  "Nästa";
     $lang['link_quarantine'] =  "Återvänd till Karantänmenyn";
     $lang['link_welcome']  = "Återvänd till Välkomstsidan";
+
+    // Missing from this language: in English until translated.
+    $lang['text_action'] = 'Action?';
+    $lang['text_rescue_error'] = 'Could not rescue email: ';
 ?>

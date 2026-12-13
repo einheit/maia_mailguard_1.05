@@ -113,4 +113,6 @@
     $lang['link_report_spam'] =  "Terug naar Non-Spam Menu";
     $lang['link_welcome'] = "Keer terug naar beginscherm";
 
+    // Missing from this language: in English until translated.
+    $lang['text_message_resent'] = '%d message(s) were (re)delivered and left in the message cache';
 ?>

@@ -110,4 +110,9 @@
     $lang['link_prev'] =  "Forrige";
     $lang['link_next'] =  "Nest";
     $lang['link_report_spam'] =  "Tilbake til Ham Cache menyen";
+
+    // Missing from this language: in English until translated.
+    $lang['text_ham_deleted'] = '%d unconfirmed non-spam items were deleted';
+    $lang['text_message_resent'] = '%d message(s) were (re)delivered and left in the message cache';
+    $lang['link_welcome'] = 'Return to Welcome Page';
 ?>

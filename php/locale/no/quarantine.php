@@ -132,4 +132,9 @@
     $lang['link_prev'] =  "Forrige";
     $lang['link_next'] =  "Neste";
     $lang['link_quarantine'] =  "Tilbake til karantene-meny";
+
+    // Missing from this language: in English until translated.
+    $lang['text_action'] = 'Action?';
+    $lang['text_rescue_error'] = 'Could not rescue email: ';
+    $lang['link_welcome'] = 'Return to Welcome Page';
 ?>

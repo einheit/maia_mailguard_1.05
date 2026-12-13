@@ -134,4 +134,6 @@
     $lang['link_quarantine'] =  "Návrat na menu Karantény";
     $lang['link_welcome']  = "Návrat na Uvítací stránku";
 
+    // Missing from this language: in English until translated.
+    $lang['text_action'] = 'Action?';
 ?>

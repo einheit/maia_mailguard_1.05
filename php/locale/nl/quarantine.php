@@ -134,4 +134,7 @@
     $lang['link_quarantine'] =  "Terug naar Quarantaine Menu";
     $lang['link_welcome'] = "Keer terug naar beginscherm";
 
+    // Missing from this language: in English until translated.
+    $lang['text_action'] = 'Action?';
+    $lang['text_rescue_error'] = 'Could not rescue email: ';
 ?>

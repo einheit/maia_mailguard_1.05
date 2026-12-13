@@ -134,4 +134,6 @@
     $lang['link_quarantine'] =  "Voltar ao Menu de Quarentena";
     $lang['link_welcome']  = "Voltar à Página de Entrada";
 
+    // Missing from this language: in English until translated.
+    $lang['text_action'] = 'Action?';
 ?>

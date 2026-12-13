@@ -113,4 +113,6 @@
     $lang['link_report_spam'] =  "Vissza a kézbesített Nem-spam levelek listájához";
     $lang['link_welcome'] = "Vissza a főoldalra";
 
+    // Missing from this language: in English until translated.
+    $lang['text_message_resent'] = '%d message(s) were (re)delivered and left in the message cache';
 ?>
