@@ -14,6 +14,9 @@ fi
 . "./${OS}/scripts/installer-lib.sh"
 
 stage "Maia Mailguard: the installer for Debian 11"
+warn "Debian 11 reached the end of its long-term support on 31 August 2026."
+warn "Debian's mirrors no longer serve all of its packages, so this installer"
+warn "may fail. Debian 12 or 13 is recommended."
 echo "This install script is for Debian 11 Bullseye using mysql"
 echo "if using postgresql or other DB, you'll need to manually"
 echo "edit configs in /etc/maia/ and ~www/maia/config.php"

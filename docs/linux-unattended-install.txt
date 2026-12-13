@@ -75,3 +75,10 @@ The installers mark their steps and what they find: each stage in cyan,
 only when the output goes to a terminal. They are left out when the
 install is unattended, when NO_COLOR is set in the environment (see
 https://no-color.org) or when TERM is dumb, so a log file gets plain text.
+
+Debian 11
+---------
+
+Debian 11's long-term support ended on 31 August 2026, and Debian's
+mirrors no longer serve all of its packages. debian-11.sh is kept, but it
+may fail; it says so when it starts.
