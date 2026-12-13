@@ -233,8 +233,8 @@ ok "stage 1 complete"
 
 stage "Starting ClamAV and maiad"
 # set up and start clamd
-systemctl start clamav-daemon
-systemctl start clamav-freshclam
+systemctl enable --now clamav-daemon
+systemctl enable --now clamav-freshclam
 
 # start maiad 
 systemctl start maiad
