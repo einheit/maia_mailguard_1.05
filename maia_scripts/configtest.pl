@@ -90,6 +90,7 @@
     sub decode_version_string($);
     sub get_single_value_from_db($$$);
     sub get_module_filepath($);
+    sub maiad_layout_warnings($$);
 
     # name of this script
     my $script_name = "configtest";
@@ -350,6 +351,20 @@
         }
     }
 
+    # Install layout: maiad is started as root, so it is expected at
+    # /usr/local/sbin/maiad, owned by root, with /var/lib/maia/maiad kept
+    # as a symbolic link to it (see docs/maiad-install-path.txt).
+    {
+        my @layout = maiad_layout_warnings('/usr/local/sbin/maiad',
+                                           '/var/lib/maia/maiad');
+        foreach my $warning (@layout) {
+            printf("%-" . COLUMN_1_WIDTH . "s : %s\n", "maiad install path",
+                   "WARNING : " . $warning);
+        }
+        printf("%-" . COLUMN_1_WIDTH . "s : %s\n", "maiad install path", "OK")
+            if (!@layout && -e '/usr/local/sbin/maiad');
+    }
+
     if ($have_dbi && ($have_dbd_mysql || $have_dbd_pg)) {
 
         my $dbh, $dbtype, $dbversion;
@@ -463,6 +478,34 @@
         my($module, $version, $message) = @_;
 
         printf("%-" . COLUMN_1_WIDTH . "s : %" . COLUMN_2_WIDTH . "s : %s\n", $module, $version, $message);
+    }
+
+
+    # Returns a list of warnings about where maiad is installed, given
+    # its expected path and the path it had in earlier releases.  Returns
+    # an empty list when there is nothing to report, also on a host that
+    # does not have maiad at all.
+    sub maiad_layout_warnings($$) {
+        my ($program, $old_path) = @_;
+        my @warnings = ();
+
+        if (-l $old_path) {
+            push(@warnings, "$old_path is a link to a file that does not exist")
+                if (!-e $old_path);
+        } elsif (-e $old_path) {
+            push(@warnings, "$old_path is a separate copy of maiad, " .
+                            "expected a symbolic link to $program");
+        }
+        if (-e $program) {
+            my @st = stat($program);
+            push(@warnings, "$program is not owned by root") if ($st[4] != 0);
+            push(@warnings, "$program is writable by group or others")
+                if ($st[2] & 022);
+        } elsif (-e $old_path) {
+            push(@warnings, "$program not found");
+        }
+
+        return @warnings;
     }
 
 

@@ -20,7 +20,7 @@ LOCK_FILE=${LOCK_DIR}/maiad.lock
 # Source networking configuration.
 . /etc/sysconfig/network
 
-prog="/var/lib/maia/maiad"
+prog="/usr/local/sbin/maiad"
 prog_base="$(basename ${prog})"
 
 prog_config_file="/etc/maia/maiad.conf"
