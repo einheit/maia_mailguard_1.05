@@ -2949,8 +2949,12 @@ sub maia_connect() {
     my($dbh) = maia_connect_to_sql(@lookup_sql_dsn);
     if (!defined($dbh)) {
        do_log(0, "Maia: [connect] SQL server(s) not reachable, ABORTING");
-       die;
+       die "SQL server(s) not reachable\n";
     } else {
+       # From here on a query that fails does not return false: it stops
+       # with an error. The "or do_log(...)" after the queries in this file
+       # are never reached. In check_mail() the error is caught, and the
+       # message is refused for now (451).
        $dbh->{'RaiseError'} = 1;
        my $dbtype = maia_get_database_type($dbh);
        if ($dbtype =~ /^mysql$/si) {
@@ -2971,8 +2975,13 @@ sub maia_connect() {
 sub maia_disconnect($) {
     my($dbh) = @_;
 
+    # When maia_connect() failed,
+    # no connection was made, so there is none to close. And a connection
+    # that broke must not stop the message's answer from going out.
+    return  if !defined($dbh);
     do_log(3, "Maia: [disconnect] Disconnecting from SQL database");
-    $dbh->disconnect();
+    eval { $dbh->disconnect(); 1 }
+        or do_log(1, sprintf("Maia: [disconnect] Couldn't disconnect: %s", $@));
     section_time("maia_disconnect");
 }
 
@@ -4685,6 +4694,13 @@ sub maia_delete_mail($$) {
             or do_log(0, sprintf("Maia: [delete_mail] Couldn't prepare query: %s", $dbh->errstr));
         $sth->execute($mail_id)
             or do_log(0, sprintf("Maia: [delete_mail] Couldn't execute query: %s", $dbh->errstr));
+
+        # Remove the recipients' references to it. After a failure in
+        # check_mail() they are still there, and were
+        # left behind as stray references for expire-quarantine-cache.pl.
+        $delete = "DELETE FROM maia_mail_recipients WHERE mail_id = ?";
+        $sth = $dbh->prepare($delete);
+        $sth->execute($mail_id);
 
         # Remove any references from maia_viruses_detected
         $delete = "DELETE FROM maia_viruses_detected WHERE mail_id = ?";
@@ -9399,7 +9415,8 @@ sub check_mail($$$$) {
     section_time('update_snmp');
 
   };  # end eval
-  if ($@ ne '') {
+  my($failed) = $@ ne '' ? 1 : 0;
+  if ($failed) {
     chomp($@);
     $preserve_evidence = 1;
     my($msg) = "$which_section FAILED: $@";
@@ -9410,9 +9427,21 @@ sub check_mail($$$$) {
       next  if $r->recip_done;
       $r->recip_smtp_response($smtp_resp); $r->recip_done(1);
     }
-    maia_delete_mail($dbh, $mail_id);
-  } else {
-    maia_cleanup($dbh, $mail_id);
+  }
+  # The database work below is outside the eval above, and a query that
+  # fails stops with an error (see maia_connect). Unless it is caught here,
+  # the answer decided above never goes out: the connection is dropped, and
+  # a message that was delivered already is sent again.
+  if (defined($dbh)) {
+    if ($failed) {
+      eval { maia_delete_mail($dbh, $mail_id); 1 }
+        or do_log(-1, sprintf("Maia: [check_mail] Couldn't remove mail item %s after the failure: %s",
+                              defined $mail_id ? $mail_id : '-', $@));
+    } else {
+      eval { maia_cleanup($dbh, $mail_id); 1 }
+        or do_log(-1, sprintf("Maia: [check_mail] Couldn't clean up mail item %s: %s",
+                              defined $mail_id ? $mail_id : '-', $@));
+    }
   }
   maia_disconnect($dbh);
   # evidence is preserved in case of trouble only if that is allowed
@@ -11253,6 +11282,8 @@ sub store_dbh($$$) {
   my($self, $dbh, $select_clause) = @_;
   $self->{dbh} = $dbh;  # save DBI handle
   $self->{select_clause} = $select_clause;
+  # statements prepared on an earlier connection are of no use on this one
+  delete $self->{$_}  for grep { /^sth\d+\z/ } keys %$self;
   $self->clear_cache;   # let's start afresh just in case
   $self;
 }
@@ -11291,8 +11322,8 @@ sub clear_cache {
 # The domain part is always lowercased when constructing a key,
 # the localpart is lowercased unless $localpart_is_case_sensitive is true.
 #
-sub lookup_sql($$$;$) {
-  my($self, $addr,$get_all,$extra_args) = @_;
+sub lookup_sql($$$;$$) {
+  my($self, $addr,$get_all,$extra_args,$retrying) = @_;
   local ($1);
   my(@matchingkey,@result);
   if (!defined $extra_args &&
@@ -11383,9 +11414,15 @@ sub lookup_sql($$$;$) {
     do_log(-1, "lookup_sql: $DBI::err, $DBI::errstr");
     if (!$sth) {}
     elsif ($sth->err eq '2006' || $sth->errstr =~ /\bserver has gone away\b/ ||
-           $sth->err eq '2013' || $sth->errstr =~ /\bLost connection to\b/) {
+           $sth->err eq '2013' || $sth->errstr =~ /\bLost connection to\b/ ||
+           !eval { $self->{dbh}->ping }) {
+      # The connection is gone. This process keeps it from one message to
+      # the next, so a restart of the SQL server closes it under us; with
+      # PostgreSQL every lookup on it failed from then on. Connect again, and
+      # try the lookup once more on a new connection.
       do_log(-1,"NOTICE: Disconnected from SQL server");
-      $sql_connected = 0;  $self->{dbh}->disconnect;  $self->{dbh} = undef;
+      $sql_connected = 0;  eval { $self->{dbh}->disconnect };  $self->{dbh} = undef;
+      return $self->lookup_sql($addr, $get_all, $extra_args, 1)  if !$retrying;
     }
     die $err;
   }
@@ -12606,7 +12643,21 @@ sub process_smtp_request($$$$) {
               $addr_unq = lc(unquote_rfc2821_local($addr));
           }
           my($recip_size_limit); my($mslm) = ca('message_size_limit_maps');
-          $recip_size_limit = lookup(0,$addr_unq, @$mslm)  if @$mslm;
+          # The limit can come from the SQL policy. When that lookup fails,
+          # as it does while the database is down, this recipient is refused
+          # for now: the error used to end the session without an answer.
+          my($lookup_ok) = eval {
+            $recip_size_limit = lookup(0,$addr_unq, @$mslm)  if @$mslm;
+            1;
+          };
+          if (!$lookup_ok) {
+            my($err) = $@; chomp($err);
+            die "timed out\n"  if $err eq "timed out";  # out of time, give up
+            do_log(-1, $self->{proto}." TEMPFAIL 'RCPT TO' <$addr>: lookup failed: $err");
+            $self->smtp_resp(0,"451 4.3.0 Recipient <$addr>: lookup failed, try again later",
+                             0, $cmd);
+            last;
+          }
           if ($recip_size_limit && $recip_size_limit < 65536)
             { $recip_size_limit = 65536 }  # rfc2821 requires at least 64k
           if ($recip_size_limit > $max_recip_size_limit)
