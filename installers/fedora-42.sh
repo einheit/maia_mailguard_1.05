@@ -121,7 +121,14 @@ yum install -y clamav-update
 yum install -y clamav-data 
 yum install -y clamav-server
 
-mv /etc/clamd.d/scan.conf /etc/clamd.d/scan.conf-`date +%F`
+# Fedora's ClamAV is packaged as on Rocky Linux 9: the same scan.conf
+# serves, with clamd's socket where maiad looks for it.
+cp -a /etc/clamd.d/scan.conf /etc/clamd.d/scan.conf-`date +%F`
+cp ${OS}/extras/scan.conf-rocky-9 /etc/clamd.d/scan.conf
+# scan.conf puts clamd's socket in /run/clamav, which nothing else makes;
+# /run is emptied at every boot, so systemd makes it each time
+echo 'd /run/clamav 0755 clamscan virusgroup -' > /etc/tmpfiles.d/clamd-maia.conf
+systemd-tmpfiles --create /etc/tmpfiles.d/clamd-maia.conf
 
 yum install -y httpd httpd-tools
 systemctl enable httpd
@@ -153,7 +160,7 @@ ln -sfn /usr/local/sbin/maiad /var/lib/maia/maiad
 cp -r ${OS}/maia_scripts/* /var/lib/maia/scripts/
 cp -r maia_templates/* /var/lib/maia/templates/
 chown -R maia:maia /var/lib/maia/db
-chown -R maia.virusgroup /var/lib/maia/tmp
+chown -R maia:virusgroup /var/lib/maia/tmp
 chmod 2775 /var/lib/maia/tmp
 
 mkdir -p /etc/maia
@@ -182,8 +189,8 @@ cp -r php/* /var/www/html/maia
 
 # enable services
 systemctl enable maiad.service
-systemctl enable clamd.service
-systemctl enable freshclam.service
+systemctl enable clamd@scan.service
+systemctl enable clamav-freshclam.service
 
 # install mysql client to begin with - 
 yum install -y mariadb 
@@ -224,7 +231,7 @@ echo "running freshclam..."
 freshclam
 stage "Starting ClamAV and maiad"
 # start clamd
-systemctl start clamd.service
+systemctl start clamd@scan.service
 
 # load the spamassassin rulesets -
 #
@@ -280,7 +287,7 @@ do
 done
 
 chmod 775 /var/www/html/maia/themes/*/compiled
-chown apache.maia /var/www/html/maia/themes/*/compiled
+chown apache:maia /var/www/html/maia/themes/*/compiled
 cp config.php /var/www/html/maia/
 mkdir /var/www/cache
 chown apache:maia /var/www/cache
