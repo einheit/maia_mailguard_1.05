@@ -9,8 +9,8 @@ and the path it had in earlier releases is kept as a symbolic link:
 
     /var/lib/maia/maiad -> /usr/local/sbin/maiad
 
-FreeBSD installs have always used /usr/local/sbin/maiad and are not
-affected.
+FreeBSD installs have always used /usr/local/sbin/maiad and have no
+link to keep. configtest.pl checks them too (see Checking below).
 
 
 Why
@@ -81,10 +81,33 @@ configtest.pl reports the state of the install path:
 
     su -s /bin/sh maia -c /var/lib/maia/scripts/configtest.pl
 
-It warns when /var/lib/maia/maiad is a separate copy rather than the
-link (for example after an upgrade that replaced the link), and when
-/usr/local/sbin/maiad is not owned by root or is writable by others.
+On FreeBSD the script is /usr/local/share/maia-mailguard/scripts/configtest.pl.
+
+It warns when:
+
+  * /var/lib/maia/maiad is a separate copy rather than the link (for
+    example after an upgrade that replaced the link);
+  * /usr/local/sbin/maiad is not owned by root, or is writable by group
+    or others;
+  * the directory maiad is in, /usr/local/sbin, is not owned by root, or
+    is writable by group or others. Whoever can change that directory can
+    replace maiad, as explained under Why. configtest.pl looks at that
+    one directory only, not at the ones above it.
+
 configtest.pl does not need root, and is best run as the maia user.
+
+A Debian host installed long ago may still have /usr/local and its
+subdirectories owned by root:staff with mode 2775, Debian's old default,
+kept on hosts that have the file /etc/staff-group-for-usr-local. Members
+of the staff group can then replace maiad, and configtest.pl warns that
+/usr/local/sbin is writable by group or others. To give the directory
+the permissions new installs have:
+
+    chown root:root /usr/local/sbin
+    chmod go-w,g-s /usr/local/sbin
+
+Remove /etc/staff-group-for-usr-local too, so that packages stop setting
+up the old permissions.
 
 One thing to avoid: "chown maia /var/lib/maia/maiad" follows the link
 and changes the owner of the real program. A recursive "chown -R" on

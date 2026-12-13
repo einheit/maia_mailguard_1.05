@@ -352,8 +352,11 @@
     }
 
     # Install layout: maiad is started as root, so it is expected at
-    # /usr/local/sbin/maiad, owned by root, with /var/lib/maia/maiad kept
-    # as a symbolic link to it (see docs/maiad-install-path.txt).
+    # /usr/local/sbin/maiad, owned by root, in a directory that only root
+    # can change (see docs/maiad-install-path.txt).  The second path is
+    # where earlier Linux releases installed it, in Maia's own directory:
+    # a Linux install keeps a symbolic link to the program there, and a
+    # FreeBSD install has never had anything there.
     {
         my @layout = maiad_layout_warnings('/usr/local/sbin/maiad',
                                            '/var/lib/maia/maiad');
@@ -482,9 +485,11 @@
 
 
     # Returns a list of warnings about where maiad is installed, given
-    # its expected path and the path it had in earlier releases.  Returns
-    # an empty list when there is nothing to report, also on a host that
-    # does not have maiad at all.
+    # its expected path and the path it had in earlier Linux releases.
+    # Returns an empty list when there is nothing to report, also on a
+    # host that does not have maiad at all.  Only the program and its own
+    # directory are looked at: whoever can change that directory can
+    # replace the program in it, whoever owns the file.
     sub maiad_layout_warnings($$) {
         my ($program, $old_path) = @_;
         my @warnings = ();
@@ -501,6 +506,15 @@
             push(@warnings, "$program is not owned by root") if ($st[4] != 0);
             push(@warnings, "$program is writable by group or others")
                 if ($st[2] & 022);
+
+            my $dir = dirname($program);
+            my @dir_st = stat($dir);
+            if (@dir_st) {
+                push(@warnings, "directory $dir is not owned by root")
+                    if ($dir_st[4] != 0);
+                push(@warnings, "directory $dir is writable by group or others")
+                    if ($dir_st[2] & 022);
+            }
         } elsif (-e $old_path) {
             push(@warnings, "$program not found");
         }
