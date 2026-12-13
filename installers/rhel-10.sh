@@ -47,7 +47,8 @@ stage "Installing the base packages"
 
 subscription-manager repos --enable codeready-builder-for-rhel-10-$(arch)-rpms && dnf install -y https://dl.fedoraproject.org/pub/epel/epel-release-latest-10.noarch.rpm
 
-yum install -y curl wget make gcc sudo net-tools less which rsync git
+# (--allowerasing: a minimal install has curl-minimal, which curl replaces)
+yum install -y --allowerasing curl wget make gcc sudo net-tools less which rsync git
 
 # get the info, write params to file
 get-info.sh || exit 1
@@ -135,6 +136,10 @@ yum install -y clamav-server
 
 cp -a /etc/clamd.d/scan.conf /etc/clamd.d/scan.conf-`date +%F`
 cp ${OS}/extras/scan.conf-rhel-10 /etc/clamd.d/scan.conf
+# scan.conf puts clamd's socket in /run/clamav, which nothing else makes;
+# /run is emptied at every boot, so systemd makes it each time
+echo 'd /run/clamav 0755 clamscan virusgroup -' > /etc/tmpfiles.d/clamd-maia.conf
+systemd-tmpfiles --create /etc/tmpfiles.d/clamd-maia.conf
 
 yum install -y httpd httpd-tools
 systemctl enable httpd
@@ -193,7 +198,7 @@ cp -r php/* /var/www/html/maia
 # enable services
 systemctl enable maiad.service
 systemctl enable clamd@scan.service
-systemctl enable freshclam.service
+systemctl enable clamav-freshclam.service
 
 # install mysql client to begin with - 
 yum install -y mariadb 

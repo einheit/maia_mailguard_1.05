@@ -98,7 +98,7 @@ LogSyslog yes
 
 # Path to a local socket file the daemon will listen on.
 # Default: disabled (must be specified by a user)
-LocalSocket /run/clamd.scan/clamd.sock
+LocalSocket /run/clamav/clamd.ctl
 
 # Sets the group ownership on the unix socket.
 # Default: disabled (the primary group of the user running clamd)
@@ -110,7 +110,7 @@ LocalSocketGroup virusgroup
 
 # Remove stale socket after unclean shutdown.
 # Default: yes
-#FixStaleSocket no
+FixStaleSocket yes
 
 # TCP port address.
 # Default: no

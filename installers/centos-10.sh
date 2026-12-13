@@ -42,8 +42,14 @@ export PATH
 setenforce 0
 
 stage "Installing the base packages"
+# EPEL and CRB hold packages Maia needs, ClamAV, 7-Zip, SpamAssassin and
+# several Perl modules among them; a fresh CentOS Stream has neither enabled
+yum install -y epel-release dnf-plugins-core
+dnf config-manager --set-enabled crb
+
 # basic dependencies - 
-yum install -y curl wget make gcc sudo net-tools less which rsync rsyslog git
+# (--allowerasing: a minimal install has curl-minimal, which curl replaces)
+yum install -y --allowerasing curl wget make gcc sudo net-tools less which rsync rsyslog git
 
 # get the info, write params to file
 get-info.sh || exit 1
@@ -131,7 +137,11 @@ yum install -y clamav-data
 yum install -y clamav-server
 
 cp -a /etc/clamd.d/scan.conf /etc/clamd.d/scan.conf-`date +%F`
-cp -a ${OS}/extras/scan.conf-rhel-10 /etc/clamd.d/scan.conf
+cp ${OS}/extras/scan.conf-rhel-10 /etc/clamd.d/scan.conf
+# scan.conf puts clamd's socket in /run/clamav, which nothing else makes;
+# /run is emptied at every boot, so systemd makes it each time
+echo 'd /run/clamav 0755 clamscan virusgroup -' > /etc/tmpfiles.d/clamd-maia.conf
+systemd-tmpfiles --create /etc/tmpfiles.d/clamd-maia.conf
 
 yum install -y httpd httpd-tools
 systemctl enable httpd
@@ -189,8 +199,8 @@ cp -r php/* /var/www/html/maia
 
 # enable services
 systemctl enable maiad.service
-systemctl enable clamd.service
-systemctl enable freshclam.service
+systemctl enable clamd@scan.service
+systemctl enable clamav-freshclam.service
 
 # install mysql client to begin with - 
 yum install -y mariadb 
@@ -231,7 +241,7 @@ echo "running freshclam..."
 freshclam
 stage "Starting ClamAV and maiad"
 # start clamd
-systemctl start clamd.service
+systemctl start clamd@scan.service
 
 # load the spamassassin rulesets -
 #
