@@ -3,6 +3,27 @@
 # rocky 9 installer
 #
 
+# Unattended install: with MAIA_INSTALL_UNATTENDED=1 in the environment and
+# the parameters in installer.tmpl, nothing is asked, and a step that needs
+# attention stops the install instead of waiting for Enter
+# (see docs/linux-unattended-install.txt).
+UNATTENDED=${MAIA_INSTALL_UNATTENDED:-0}
+
+# wait for Enter, unless the install is unattended
+pause() {
+  [ "$UNATTENDED" = "1" ] || read junk
+}
+
+# a step failed: someone at the terminal can look into it and press Enter
+# to go on; an unattended install stops here
+needs_attention() {
+  if [ "$UNATTENDED" = "1" ]; then
+    echo "unattended install: stopping here" >&2
+    exit 1
+  fi
+  read junk
+}
+
 echo 
 echo "This script is written for rocky 9 using a mysql DB" 
 echo "If using postgresql or other DB, you'll need to manually"
@@ -21,7 +42,7 @@ echo "For full functionality, an appropriate selinux policy"
 echo "needs to be installed for maia in selinux enforcing mode"
 echo 
 echo -n "<ENTER> to continue or CTRL-C to stop..."
-read junk
+pause
 echo 
 
 OS=`uname | tr '[A-Z]' '[a-z]'`
@@ -37,7 +58,7 @@ setenforce 0
 yum install -y curl wget make gcc sudo net-tools less which rsync git
 
 # get the info, write params to file
-get-info.sh
+get-info.sh || exit 1
 
 echo "If there are no errors, this script will run to completion."
 echo
@@ -47,7 +68,7 @@ echo
 echo -n "Feel free to take a break - <ENTER> to proceed  "
 echo
 echo "proceed? "
-read
+pause
 
 # looks like we need to make sure perl and postfix are installed first
 yum install -y perl
@@ -193,13 +214,13 @@ if [ $DB_INST -eq 1 ]; then
   status=$?
   if [ $status -ne 0 ]; then
     echo "*** problem granting maia privileges - db needs attention ***"
-    read
+    needs_attention
   fi
   mysql maia < files/maia-mysql-linux.sql 
   status=$?
   if [ $status -ne 0 ]; then
     echo "*** problem importing maia schema - db needs attention ***"
-    read
+    needs_attention
   fi
 fi
 

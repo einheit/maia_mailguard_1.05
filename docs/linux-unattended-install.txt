@@ -1,0 +1,68 @@
+Unattended install on Linux
+===========================
+
+installers/debian-12.sh, debian-13.sh, ubuntu-24.sh and rocky-9.sh ask a
+few questions and then wait for Enter before they start. They can also
+run without anyone at the terminal: for a scripted install, for building
+a container or virtual machine image, or for an automated test.
+
+How
+---
+
+1. In the directory the installer is run from (the top of the source
+   tree), write the parameters to a file named installer.tmpl. It is the
+   file the installer writes itself after asking its questions:
+
+     HOST=mx
+     FQDN=mx.example.com
+     DOMAIN=example.com
+     DBSERVER=localhost
+     DBUSER=maia
+     DBNAME=maia
+     MAIAPASS=the-database-password
+     WEBSRV=mx.example.com
+     DB_INSTALL
+     RELAY=smtp.example.com
+
+   HOST      the short host name
+   FQDN      the fully qualified host name
+   DOMAIN    the mail domain
+   DBSERVER  the database server; localhost with DB_INSTALL
+   DBUSER    the database account Maia uses
+   DBNAME    the database
+   MAIAPASS  that account's password
+   WEBSRV    the name the web interface is reached at
+
+   DB_INSTALL, a line by itself, installs a database server on this
+   machine and creates the database. Leave the line out when the
+   database is on another server.
+
+   RELAY names a relay host for outgoing mail. Leave the line out when
+   this server sends its mail directly.
+
+   The first eight are required.
+
+2. Run the installer as root with MAIA_INSTALL_UNATTENDED=1 in the
+   environment:
+
+     MAIA_INSTALL_UNATTENDED=1 bash installers/debian-12.sh
+
+What is different
+-----------------
+
+- No question is asked and nothing waits for Enter.
+- Where the interactive install reports a problem with the database and
+  waits for Enter before going on, the unattended install stops with a
+  non-zero exit status.
+
+Without MAIA_INSTALL_UNATTENDED=1 the installers behave as before.
+
+The same mode exists for FreeBSD: see freebsd-unattended-install.txt.
+
+Tested
+------
+
+The "linux-installers" workflow (.github/workflows/linux-installers.yml)
+runs each of these four installers this way on a fresh system of its
+distribution and then sends mail through the result; see
+tests/linux/install-and-test.sh.
