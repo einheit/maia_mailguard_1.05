@@ -13497,7 +13497,21 @@ sub process_smtp_request($$$$) {
               $addr_unq = lc(unquote_rfc2821_local($addr));
           }
           my($recip_size_limit); my($mslm) = ca('message_size_limit_maps');
-          $recip_size_limit = lookup(0,$addr_unq, @$mslm)  if @$mslm;
+          # The limit can come from the SQL policy. When that lookup fails,
+          # as it does while the database is down, this recipient is refused
+          # for now: the error used to end the session without an answer.
+          my($lookup_ok) = eval {
+            $recip_size_limit = lookup(0,$addr_unq, @$mslm)  if @$mslm;
+            1;
+          };
+          if (!$lookup_ok) {
+            my($err) = $@; chomp($err);
+            die "timed out\n"  if $err eq "timed out";  # out of time, give up
+            do_log(-1, $self->{proto}." TEMPFAIL 'RCPT TO' <$addr>: lookup failed: $err");
+            $self->smtp_resp(0,"451 4.3.0 Recipient <$addr>: lookup failed, try again later",
+                             0, $cmd);
+            last;
+          }
           if ($recip_size_limit && $recip_size_limit < 65536)
             { $recip_size_limit = 65536 }  # rfc2821 requires at least 64k
           if ($recip_size_limit > $max_recip_size_limit)
