@@ -85,11 +85,9 @@
    $sid = ""; 
 
    // Get the expected form variables from the POST array
-if (isset($_POST["language"])   && strlen($_POST["language"]) == 2 ) {
-    $display_language = trim($_POST["language"]);
-} else {
-    $display_language = $default_display_language;
-}
+    // (only a language Maia has: any other code made the page stop with an
+    // error when it loaded that language's files)
+$display_language = language_or_default(isset($_POST["language"]) ? $_POST["language"] : "");
 if (isset($_POST["offset"]) && is_numeric($_POST["offset"])) {
     $clock_offset = intval($_POST["offset"]);
 } else {
@@ -275,8 +273,10 @@ if ($authenticated === true) {
     $_SESSION["euid"] = $euid;
        
     // set up language preferences
+    // (the language checked above, not the form's own text: every page
+    // loads the files of the language kept here)
     $_SESSION["display_language"] = isset($_POST["language"]) ?
-                                       trim($_POST["language"]) :
+                                       $display_language :
                                        get_display_language($euid);
 
     // If the $super variable was set, try to process the

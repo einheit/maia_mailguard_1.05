@@ -434,8 +434,11 @@ if (isset($_POST["upone"])
         $sth->execute(array($quarantine_digest_interval, $euid));
 
     }
-    if (isset($_POST["language"])) {
-        $language = trim($_POST["language"]);
+    // Only a language Maia has: every page loads the files of the language
+    // kept here, and any other code made them stop with an error.
+    if (isset($_POST["language"]) && is_string($_POST["language"])
+        && language_or_default($_POST["language"]) == strtolower(trim($_POST["language"]))) {
+        $language = strtolower(trim($_POST["language"]));
         $sth = $dbh->prepare("UPDATE maia_users SET language = ? WHERE id = ?");
         $sth->execute(array($language, $euid));
 

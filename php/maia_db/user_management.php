@@ -1240,7 +1240,9 @@ function get_display_language($user_id)
         }
     }
 
-    return $display_language;
+    // Pages load the files of this language: only a language Maia has
+    // (any other code made every page stop with an error).
+    return language_or_default($display_language);
 }
 
 
