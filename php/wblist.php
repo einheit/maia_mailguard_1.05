@@ -86,21 +86,21 @@
 
 if ($_SERVER['REQUEST_METHOD'] == 'POST') {
     switch ($_REQUEST['action']) {
-    case 'addallow';
+    case 'addallow':
         $result = add_address_to_wb_list($euid, $_REQUEST['newaddr'], 'W');
         break;
-    case 'addblock';
+    case 'addblock':
         $result = add_address_to_wb_list($euid, $_REQUEST['newaddr'], 'B');
         break;
-    case 'block';
+    case 'block':
         $result = set_wb_status($euid, $_REQUEST['id'], 'B');
         $actiontext = $lang['text_allow_address'];
         break;
-    case 'allow';
+    case 'allow':
         $result = set_wb_status($euid, $_REQUEST['id'], 'W');
         $actiontext = $lang['text_block_address'];
         break;
-    case 'remove';
+    case 'remove':
         $result = delete_wb_entry($euid, $_REQUEST['id']);
         $actiontext = $lang['text_remove_rule'];
         break;

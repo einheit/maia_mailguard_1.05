@@ -89,8 +89,8 @@ function smarty_function_form($params, &$smarty)
     
     $id = isset($params['id']) ? $params['id'] : $params['name'];
 
-    $ret = "<form method=\"post\" action=\"${params['action']}\" name=\"${params['name']}\" id=\"${id}\">";
-    $ret .= "<input type=\"hidden\" name=\"ufid\" value=\"${ufid}\">";
+    $ret = "<form method=\"post\" action=\"{$params['action']}\" name=\"{$params['name']}\" id=\"{$id}\">";
+    $ret .= "<input type=\"hidden\" name=\"ufid\" value=\"{$ufid}\">";
     
     return $ret; 
 }

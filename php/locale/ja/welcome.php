@@ -101,9 +101,9 @@
     $lang['text_welcome_current_level'] = "現在の保護レベル:"; 
     $lang['text_welcome_custom_level'] = "**保護レベルをカスタマイズしています。<br><b>設定</b>メニューで保護レベルを確認するか、上記の保護レベルのどれかを選んでください。";
 
-    $lang['text_welcome_spam_blocked_prefix'] = "${user_name} さんの"; //unused
+    $lang['text_welcome_spam_blocked_prefix'] = "{$user_name} さんの"; //unused
     $lang['text_welcome_spam_blocked'] = "通のスパムをブロック（あなた）";
-    $lang['text_welcome_virus_blocked_prefix'] = "${user_name} さんの"; //unused
+    $lang['text_welcome_virus_blocked_prefix'] = "{$user_name} さんの"; //unused
     $lang['text_welcome_virus_blocked'] = "通のウィルスメールをブロック（あなた）";
     $lang['text_welcome_spam_blocked_system_prefix'] = "システム全体で"; // unused
     $lang['text_welcome_spam_blocked_system'] = "通のスパムをブロック（全体）";

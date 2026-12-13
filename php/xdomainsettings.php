@@ -268,9 +268,9 @@ if (isset($_POST['update_domain'])) {
     $bad_header_lover = ($headers_destiny == "label" ? "Y" : "N");
     $discard_bad_headers = ($headers_destiny == "discard" ? "Y" : "N");
     $spam_modifies_subj = ($modify_subject == "yes" ? "Y" : "N");
-    $spam_tag_level = (double) $level1;
-    $spam_tag2_level = (double) $level2;
-    $spam_kill_level = (double) $level3;
+    $spam_tag_level = (float) $level1;
+    $spam_tag2_level = (float) $level2;
+    $spam_kill_level = (float) $level3;
     $discard_ham = ($discard_ham == "cache" ? "N" : "Y");
     $enable_user_autocreation = ($enable_user_autocreation == "yes" ? "Y" : "N");
 
