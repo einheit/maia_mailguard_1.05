@@ -28,7 +28,9 @@ pause
 echo 
 
 # set path for the install - 
-PATH=`pwd`/${OS}/scripts:$PATH
+# Arch puts the programs of Perl packages (cpanm, sa-update) in
+# /usr/bin/vendor_perl and the like, which only a login shell has in its PATH.
+PATH=`pwd`/${OS}/scripts:$PATH:/usr/bin/site_perl:/usr/bin/vendor_perl:/usr/bin/core_perl
 export PATH
 
 # get the info, write parames to a file
@@ -110,6 +112,16 @@ stage "Installing ClamAV"
 # clamav group exists when the temp directory is handed to it below
 #
 pacman -S --noconfirm clamav
+# clamd listens where maiad looks for it (maiad.conf), as on Debian; Arch's
+# clamd.conf has no socket set.
+sed -i -e '/^#\{0,1\}LocalSocket /d' -e '/^#\{0,1\}LocalSocketGroup /d' \
+       -e '/^#\{0,1\}LocalSocketMode /d' -e '/^#\{0,1\}FixStaleSocket /d' /etc/clamav/clamd.conf
+cat >> /etc/clamav/clamd.conf <<CLAMD
+LocalSocket /run/clamav/clamd.ctl
+LocalSocketGroup clamav
+LocalSocketMode 666
+FixStaleSocket yes
+CLAMD
 freshclam
 
 stage "Setting up the maia account, maiad and its scripts"
@@ -172,12 +184,14 @@ DB_INST=`expr $DBINST`
 
 # install mysql server if called for -
 if [ $DB_INST -eq 1 ]; then
-  echo "creating maia database..."
-  pacman -S --noconfirm mariadb-lts mariadb-lts-libs mariadb-lts-clients && \
+  stage "Creating the maia database"
+  # mariadb, not mariadb-lts: the Perl DBD packages need mariadb-libs, which
+  # mariadb-lts's libraries conflict with
+  pacman -S --noconfirm mariadb && \
   sleep 1 && \
   mariadb-install-db --user=mysql --basedir=/usr --datadir=/var/lib/mysql && \
   sleep 1 && \
-  systemctl start mysql && \
+  systemctl enable --now mariadb && \
   sleep 1 && \
   mariadb-admin create maia && \
   sleep 1 && \
@@ -203,8 +217,8 @@ ok "stage 1 complete"
 
 stage "Starting ClamAV and maiad"
 # set up and start clamd
-systemctl start clamav-daemon
-systemctl start clamav-freshclam
+systemctl enable --now clamav-daemon
+systemctl enable --now clamav-freshclam
 
 # start maiad 
 systemctl start maiad
