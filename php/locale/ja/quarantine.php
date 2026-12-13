@@ -142,4 +142,6 @@
     $lang['link_quarantine'] =  "隔離エリアメニューに戻る";
     $lang['link_welcome']  = "トップに戻る";
 
+    // Missing from this language: in English until translated.
+    $lang['text_action'] = 'Action?';
 ?>

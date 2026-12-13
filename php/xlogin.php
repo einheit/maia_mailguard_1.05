@@ -156,7 +156,7 @@ if (isset($_GET["token"])
 ) {
     //we are not entering by way of login form, but by way of special token.
     $token = trim($_GET['token']);
-    $user_token = trim($_GET['user_token']);
+    $user_token = isset($_GET['user_token']) ? trim($_GET['user_token']) : "";    // (a confirm-all link has none)
     $maia_user_id = trim($_GET['id']);
     $euid = trim($_GET['euid']);
     $action = trim($_GET['action']);

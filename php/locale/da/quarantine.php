@@ -134,4 +134,21 @@
     $lang['link_quarantine'] =  "Tilbage til karantæne menuen";
     $lang['link_welcome']  = "Tilbage til velkomst siden";
 
+    // Missing from this language: in English until translated.
+    $lang['text_items'] = 'Items';
+    $lang['text_action'] = 'Action?';
+    $lang['text_spam_rescued'] = '%d suspected spam items were rescued';
+    $lang['text_spam_deleted'] = '%d suspected spam items were deleted';
+    $lang['text_viruses_rescued'] = '%d virus/malware items were rescued';
+    $lang['text_viruses_deleted'] = '%d virus/malware items were deleted';
+    $lang['text_attachments_rescued'] = '%d banned file attachments were rescued';
+    $lang['text_attachments_deleted'] = '%d banned file attachments were deleted';
+    $lang['text_headers_rescued'] = '%d corrupt e-mails were rescued';
+    $lang['text_headers_deleted'] = '%d corrupt e-mails were deleted';
+    $lang['text_suspected_spam_item'] = 'Suspected Spam Item';
+    $lang['text_suspected_spam_items'] = 'Suspected Spam Items';
+    $lang['text_virus_items'] = 'Virus/Malware Items';
+    $lang['text_banned_file_items'] = 'Banned File Attachments';
+    $lang['text_bad_header_items'] = 'Corrupt E-mail Items';
+    $lang['button_delete_all_items'] = 'Delete ALL Quarantined Items';
 ?>

@@ -97,11 +97,13 @@
     require_once "./smarty.php";
     $smarty->assign("display_language", $display_language);
     $smarty->assign("error", "");
+    $smarty->assign("created", false);
+    $your_email = "";
 
     // Only show this page if we've selected internal
     // authentication and there's no current superadmin
 if (($auth_method != "internal") || (get_superadmin_id() > 0)) {
-    header("Location: /maia/index.php");
+    header("Location: index.php");    // (was /maia/index.php, wherever Maia is)
     exit();
 }
 
@@ -140,6 +142,25 @@ if (isset($_POST["submit"])) {
         $trusted_port = "";
     }
 
+    // An address to send the login to, a mail server to send it through
+    // and a port the database takes, or nothing is saved and the form is
+    // shown again with what was entered (an empty or wrong port used to
+    // stop the page with a database error).
+    $wrong = array();
+    if (!preg_match('/^[^@\s]+@[^@\s]+$/', $your_email)) {
+        $wrong[] = $lang['text_your_email'];
+    }
+    if ($trusted_server == "") {
+        $wrong[] = $lang['text_trusted_mail_server'];
+    }
+    if (!ctype_digit($trusted_port) || strlen($trusted_port) > 5 || (int)$trusted_port < 1 || (int)$trusted_port > 65535) {
+        $wrong[] = $lang['text_trusted_mail_server_port'];
+    }
+}
+if (isset($_POST["submit"]) && count($wrong) > 0) {
+    $smarty->assign("submitted", false);
+    $smarty->assign("error", sprintf($lang['text_init_not_saved'], implode("; ", $wrong)));
+} elseif (isset($_POST["submit"])) {
     $sth = $dbh->prepare(
         "UPDATE maia_config SET enable_user_autocreation = 'N', " .
                                      "internal_auth = 'Y', " .
@@ -162,10 +183,16 @@ if (isset($_POST["submit"])) {
     $new_email = get_rewritten_email_address($your_email, $address_rewriting_type);
     $username = $new_email;
 
-    $new_user_id = add_user($username, $new_email);
-    if($new_user_id === -1) {
-        $smarty->assign("error", "This superuser account already exists. It must be removed from the database before recreating.");
+    // An account the form already made (the mail did not arrive, say, and
+    // the form is sent again) gets a new password, mailed the same way:
+    // adding it again stopped the page with a database error.
+    $new_user_id = get_user_id($username, $new_email);
+    if ($new_user_id == 0) {
+        $new_user_id = add_user($username, $new_email);
     }
+    if (empty($new_user_id)) {
+        $smarty->assign("error", "This superuser account already exists. It must be removed from the database before recreating.");
+    } else {
 
     // Generate a random password and assign it to the new user
     list($password, $digest) = generate_random_password();
@@ -182,11 +209,14 @@ if (isset($_POST["submit"])) {
         $body = preg_replace("/%%LOGINURL%%/", $reminder_login_url, $body);
         $result = smtp_send($admin_email, $new_email, $body);
         if (strncmp($result, "2", 1) != 0) {
-            $smarty->assign("error", $result);
+            $smarty->assign("error", htmlspecialchars($result, ENT_QUOTES));    // (the mail server's answer)
+        } else {
+            $smarty->assign("created", true);    // (the instructions say the login was mailed)
         }
     } else {
         $smarty->assign("error", "Unable to open newuser.tpl template file: Please check you path and permissions."); 
     }
+    }   // (no password or mail for an account that was not made)
 } else {
     $smarty->assign("submitted", false);
     $sth = $dbh->prepare(
@@ -214,6 +244,7 @@ if (isset($_POST["submit"])) {
        $smarty->assign("admin_email", $admin_email);
        $smarty->assign("trusted_server", $trusted_server);
        $smarty->assign("trusted_port", $trusted_port);
+       $smarty->assign("your_email", $your_email);
        
 $smarty->display("internal-init.tpl");
 ?>

@@ -135,4 +135,6 @@
     $lang['link_quarantine'] =  "Назад в меню карантина";
     $lang['link_welcome']  = "НАзад в добро пожаловать";
 
+    // Missing from this language: in English until translated.
+    $lang['text_action'] = 'Action?';
 ?>

@@ -134,4 +134,7 @@
     $lang['link_quarantine'] =  "Vissza a karantén tartalmához";
     $lang['link_welcome']  = "Vissza a főoldalra";
 
+    // Missing from this language: in English until translated.
+    $lang['text_action'] = 'Action?';
+    $lang['text_rescue_error'] = 'Could not rescue email: ';
 ?>

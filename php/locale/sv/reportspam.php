@@ -112,4 +112,7 @@
     $lang['link_next'] =  "Nästa";
     $lang['link_welcome'] = "Återvänd till välkomstsidan";
     $lang['link_report_spam'] =  "Återvänd till ham-cache-menyn";
+
+    // Missing from this language: in English until translated.
+    $lang['text_message_resent'] = '%d message(s) were (re)delivered and left in the message cache';
 ?>

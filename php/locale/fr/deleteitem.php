@@ -78,4 +78,4 @@
 
     // Text messages
     $lang['text_deleted'] =  "Les courriels ont &eacute;t&eacute; suppim&eacute;s.";
-?> 
+?>
