@@ -171,4 +171,8 @@
 
     // Links
     $lang['link_admin_menu'] =  "Ritorna al menù amministrazione";
+
+    // After a save of System Configuration. Not translated yet.
+    $lang['text_system_saved'] = "The system configuration has been saved.";
+    $lang['text_system_not_saved'] = "Nothing has been saved. Please check: %s";
 ?>

@@ -1,4 +1,16 @@
 {include file="html_head.tpl"}
+
+{if $message}
+<div align="center">
+<table border="0" cellspacing="2" cellpadding="2">
+<tr>
+<td align="center" class="messagebox">
+{$message}
+</td>
+</tr>
+</table>
+</div>
+{/if}
 <script type="text/javascript">
 {literal}
 jQuery(document).ready(function(){

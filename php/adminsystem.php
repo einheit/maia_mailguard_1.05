@@ -229,6 +229,18 @@ if ($row = $sth->fetch()) {
     $smarty->assign('reporter_password', $row["reporter_password"]);
 }
 
+    // After a save with something wrong in it (see xadminsystem.php):
+    // nothing was saved, so the form shows what was entered.
+if (isset($_SESSION["adminsystem_form"]) && is_array($_SESSION["adminsystem_form"])) {
+    $shown = $smarty->getTemplateVars();
+    foreach ($_SESSION["adminsystem_form"] as $name => $value) {
+        if (array_key_exists($name, $shown)) {
+            $smarty->assign($name, is_bool($shown[$name]) ? ($value == 'Y') : $value);
+        }
+    }
+}
+    unset($_SESSION["adminsystem_form"], $_SESSION["adminsystem_invalid"]);
+
     $smarty->display('adminsystem.tpl');
     
 ?>
