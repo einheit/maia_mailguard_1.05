@@ -95,6 +95,8 @@
     $lang['text_trusted_mail_server'] = "Downstream Mailserver IP address (after scanning)";
     $lang['text_trusted_mail_server_port'] = "Downstream Mailserver port (after scanning)";
 
+    $lang['text_init_not_saved'] = "Nothing has been saved. Please check: %s";
+
     // Buttons
     $lang['button_initialize'] =  "Initialize Internal Authentication";
 

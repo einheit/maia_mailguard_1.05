@@ -101,4 +101,7 @@
 
     // Links
     $lang['link_login'] =  "Entrer";
+
+    // Missing from this language: in English until translated.
+    $lang['text_init_not_saved'] = 'Nothing has been saved. Please check: %s';
 ?>

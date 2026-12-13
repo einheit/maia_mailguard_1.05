@@ -98,4 +98,9 @@
 
     // Links
     $lang['link_login'] =  "Login";
+
+    // Missing from this language: in English until translated.
+    $lang['text_trusted_mail_server'] = 'Downstream Mailserver IP address (after scanning)';
+    $lang['text_trusted_mail_server_port'] = 'Downstream Mailserver port (after scanning)';
+    $lang['text_init_not_saved'] = 'Nothing has been saved. Please check: %s';
 ?>
