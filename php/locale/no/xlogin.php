@@ -80,4 +80,7 @@
     $lang['text_login_failed1'] =  "Login for bruker %s feilet.";
     $lang['text_login_failed2'] =  "Prøv igjen";
     $lang['text_login_failed3'] =  ", eller kontakt %s for assistanse.";
+
+    // Missing from this language: in English until translated.
+    $lang['invalid_token'] = 'Invalid request. The link you followed here may have expired.';
 ?>

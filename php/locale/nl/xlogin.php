@@ -80,4 +80,7 @@
     $lang['text_login_failed1'] =  "Aanmelden voor %s is mislukt.";
     $lang['text_login_failed2'] =  "Probeer opnieuw";
     $lang['text_login_failed3'] =  ", of neem contact op met %s voor hulp.";
+
+    // Missing from this language: in English until translated.
+    $lang['invalid_token'] = 'Invalid request. The link you followed here may have expired.';
 ?>

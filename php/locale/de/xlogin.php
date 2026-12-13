@@ -80,4 +80,7 @@
     $lang['text_login_failed1'] = "Anmeldung für Benutzer %s fehlgeschlagen.";
     $lang['text_login_failed2'] = "Erneut versuchen";
     $lang['text_login_failed3'] = ", oder %s für Hilfe kontaktieren.";
+
+    // Missing from this language: in English until translated.
+    $lang['invalid_token'] = 'Invalid request. The link you followed here may have expired.';
 ?>
