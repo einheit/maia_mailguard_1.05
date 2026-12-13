@@ -45,6 +45,13 @@ drop the database and start again either.
 An account whose primary address belongs to another account fails the same
 way, or with "Attempted login by linked account rejected".
 
+An address whose policy no longer exists has no settings of its own: maiad
+gives it its domain's or the system's defaults, and the address's settings
+are missing from its account's pages. Older versions of the web interface
+and maiadbtool.pl did this themselves: deleting an address, or an account
+with its addresses, deleted the address's policy even when another address
+still used it.
+
 
 Checking and repairing
 ----------------------
@@ -90,6 +97,15 @@ What the repair does
   after it, if no other address uses it (it holds the address's own
   settings). Otherwise it gets a new policy, made from the defaults of its
   domain or of the system, as when an address is added.
+- An address which shares its policy with an address of another account
+  gets a copy of its own, with the same settings. Maia gives each address a
+  policy of its own and its pages change that policy in place, so with a
+  shared one, a change one account made to its settings changed the other's
+  too. (amavisd-new's own design shares policies between addresses, and a
+  database set up or changed by hand may have them.) The account whose
+  address the policy is named after keeps it, or else a domain's or the
+  system's default account, or else the account with the oldest address.
+  Addresses of one account may go on sharing a policy.
 - Rows which point at accounts, sender addresses or domains that no longer
   exist are removed: allow/block list entries, domain administrator rows,
   statistics, statistics history, and references to quarantined or cached
@@ -138,11 +154,14 @@ Do not delete rows by hand. Instead:
 
 - In the web interface, under Admin > Users, find the account and use
   Delete Users. That removes the account, its addresses, and what points
-  at it, except its statistics history; --repair-data removes that.
+  at it.
 - maiadbtool.pl --delete-address address removes an address. When it is
   its account's primary address, the account goes too, with everything
   that points at it; if the account owns other addresses, add
   --delete-dependent-addresses to remove them along with it.
+
+Both remove an address's policy with it, unless another address still uses
+that policy.
 - maiadbtool.pl --reset-password address mails the account a new
   password. It needs internal authentication, with "Auto-issue passwords to
   new accounts?" turned on under System Configuration.

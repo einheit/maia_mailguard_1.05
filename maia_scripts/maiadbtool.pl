@@ -767,8 +767,11 @@ sub delete_domain($$$$) {
     $sth->execute($domain)
         or fatal(sprintf("Couldn't execute query: %s", $dbh->errstr));
 
+    # (the policy named after it, unless an address still uses it: see
+    # delete_policy_row)
     output("Deleting domain record from policy table") if ($debug);
-    $query = "DELETE FROM policy WHERE policy_name = ?";
+    $query = "DELETE FROM policy WHERE policy_name = ? " .
+             "AND NOT EXISTS (SELECT 1 FROM users WHERE users.policy_id = policy.id)";
     $sth = $dbh->prepare($query)
                or fatal(sprintf("Couldn't prepare query: %s", $dbh->errstr));
     $sth->execute($domain)
@@ -1250,17 +1253,21 @@ sub add_domain($$$$) {
 
 }
 
-# Delete a policy row
+# Delete a policy row, unless an address still uses it: addresses can share
+# one policy, and the others would be left with none, so that maiad gave them
+# their domain's or the system's defaults instead of their own settings.
+# Delete the address first.
 sub delete_policy_row($$$$) {
     my($dbh, $policy_id, $debug, $quiet) = @_;
     my( $sth, $query);
 
     output("Deleting address record from policy table, id '$policy_id'") if ($debug);
-    $query = "DELETE FROM policy WHERE id = ?";
+    $query = "DELETE FROM policy WHERE id = ? AND NOT EXISTS (SELECT 1 FROM users WHERE users.policy_id = ?)";
     $sth = $dbh->prepare($query)
                or fatal(sprintf("Couldn't prepare query: %s", $dbh->errstr));
-    $sth->execute($policy_id)
+    my $deleted = $sth->execute($policy_id, $policy_id)
         or fatal(sprintf("Couldn't execute query: %s", $dbh->errstr));
+    output("Keeping policy id '$policy_id', which another address still uses") if ($deleted == 0 && !$quiet);
 
 }
 
@@ -1310,16 +1317,16 @@ sub delete_address($$$$) {
                 } else {
                   # override is set, delete all linked addresses...
                   output("Deleting linked account '$other_email' by requested override") if ($debug);
-                  delete_policy_row($dbh,$other_policy_id,$debug,$quiet);
                   delete_user_row($dbh,$other_address_id,$debug,$quiet);
+                  delete_policy_row($dbh,$other_policy_id,$debug,$quiet);
                 }
             }
 
             # at this point, either we have died or this is a primary account and no dependent addresses exist
             # it's now safe to delete the user account as well
 
-            delete_policy_row($dbh,$policy_id,$debug,$quiet);
             delete_user_row($dbh,$address_id,$debug,$quiet);
+            delete_policy_row($dbh,$policy_id,$debug,$quiet);
 
             output("Deleting user account '$maia_user_name', since it owns no other addresses") if ($debug);
             $query = "DELETE FROM maia_users WHERE id = ?";
@@ -1353,8 +1360,8 @@ sub delete_address($$$$) {
             delete_user_wb_entries($dbh, $maia_user_id, $debug, $quiet);
         } else {
             #this is not a primary account, so just delete the linked rows
-            delete_policy_row($dbh,$policy_id,$debug,$quiet);
             delete_user_row($dbh,$address_id,$debug,$quiet);
+            delete_policy_row($dbh,$policy_id,$debug,$quiet);
         }
         $sth->finish;
 
@@ -3530,7 +3537,59 @@ sub data_plan($) {
                });
     }
 
-    # 6. Rows which point at accounts, addresses or domains which no longer
+    # 6. Policies used by addresses of more than one account. Maia gives each
+    #    address a policy of its own, and its pages change an address's
+    #    policy in place: shared, a change one account makes to its settings
+    #    changes the other's too. (amavisd-new's own design shares policies,
+    #    and a database set up or changed by hand may have them.) The account
+    #    whose address the policy is named after keeps it, or else a default
+    #    account (@domain, @.), or else the one with the oldest address. Each
+    #    address of the others gets a copy of its own, with the same settings.
+    #    Addresses of one account may go on sharing a policy.
+    {
+        my %on;    # policy id => [the addresses which use it]
+        foreach my $addr (sort { $a->{id} <=> $b->{id} } values %address) {
+            next if !$account{$addr->{owner}} || !$policy{$addr->{policy}};
+            push @{$on{$addr->{policy}}}, $addr;
+        }
+        my $columns;
+        foreach my $policy_id (sort { $a <=> $b } keys %on) {
+            my @addrs = @{$on{$policy_id}};
+            my %owners = map { $_->{owner} => 1 } @addrs;
+            next if keys(%owners) < 2;
+            my $name = $policy{$policy_id};
+            my ($keeper) = grep { $_->{email} eq $name || ($name eq 'Default' && $_->{email} eq '@.') } @addrs;
+            ($keeper) = grep { $_->{email} =~ /^\@/ } @addrs if !$keeper;
+            $keeper = $addrs[0] if !$keeper;
+            my $keeps = "(" . $acct->($account{$keeper->{owner}}) . " keeps the policy)";
+            if (!defined $columns) {
+                # every column but id and policy_name, whatever the policy table has
+                my $sth = $dbh->prepare("SELECT * FROM policy WHERE 1 = 0");
+                $sth->execute();
+                $columns = join(", ", grep { !/^(id|policy_name)$/ } @{$sth->{NAME_lc}});
+                $sth->finish;
+            }
+            my $cols = $columns;
+            foreach my $addr (grep { $_->{owner} != $keeper->{owner} } @addrs) {
+                my ($id, $email) = ($addr->{id}, $addr->{email});
+                my $whose = "the address '$email' of " . $acct->($account{$addr->{owner}});
+                $fix->(ucfirst($whose) . " shares the policy '$name' (id $policy_id) with another account's " .
+                       "address: a change one account makes to its settings changes the other's too. Give it " .
+                       "a copy of its own, with the same settings $keeps.",
+                       "$whose has a copy of its own of the policy '$name' (id $policy_id), which it shared " .
+                       "with another account's address, with the same settings $keeps.",
+                       sub {
+                           $_[0]->do("INSERT INTO policy (policy_name, $cols) SELECT ?, $cols FROM policy " .
+                                     "WHERE id = ?", undef, $email, $policy_id);
+                           my ($copy) = $_[0]->selectrow_array("SELECT MAX(id) FROM policy WHERE policy_name = ?",
+                                                               undef, $email);
+                           $_[0]->do("UPDATE users SET policy_id = ? WHERE id = ?", undef, $copy, $id);
+                       });
+            }
+        }
+    }
+
+    # 7. Rows which point at accounts, addresses or domains which no longer
     #    exist: the leftovers of a deletion made by hand.
     foreach my $leftover (
         ["maia_mail_recipients", "recipient_id", "maia_users",
@@ -3559,7 +3618,7 @@ sub data_plan($) {
                sub { $_[0]->do("DELETE FROM $table WHERE $where"); });
     }
 
-    # 7. Policies of addresses which no longer exist: named after an address,
+    # 8. Policies of addresses which no longer exist: named after an address,
     #    and used by none. The policies of domains (named @domain) and the
     #    system's (Default) are kept, used or not: new addresses take their
     #    settings from them.

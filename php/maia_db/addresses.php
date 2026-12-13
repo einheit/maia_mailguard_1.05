@@ -187,10 +187,13 @@ function add_policy($email)
         );
     }
 
-    $sth = $dbh->prepare("SELECT id FROM policy WHERE policy_name = ?");
+    // The newest policy of that name: the one just made. Another may have the
+    // name already, an address's that was renamed or one left behind, and the
+    // new address would have that one instead.
+    $sth = $dbh->prepare("SELECT MAX(id) AS id FROM policy WHERE policy_name = ?");
     $res = $sth->execute(array($email));
 
-    if ($row = $sth->fetch()) {
+    if (($row = $sth->fetch()) && $row["id"] !== null) {
         $policy_id = $row["id"];
     }
 
@@ -199,14 +202,20 @@ function add_policy($email)
 
 
     /*
-     * delete_policy(): Deletes the specified policy record.
+     * delete_policy(): Deletes the specified policy record, unless an
+     *                  address still uses it: addresses can share one
+     *                  policy, and the others would be left with none, so
+     *                  that maiad gave them their domain's or the system's
+     *                  defaults instead of their own settings. Delete the
+     *                  address first.
      */
 function delete_policy($policy_id)
 {
     global $dbh;
 
-    $sth = $dbh->prepare("DELETE FROM policy WHERE id = ?");
-    $sth->execute(array($policy_id));
+    $sth = $dbh->prepare("DELETE FROM policy WHERE id = ? " .
+                         "AND NOT EXISTS (SELECT 1 FROM users WHERE users.policy_id = ?)");
+    $sth->execute(array($policy_id, $policy_id));
 
 }
 
@@ -226,9 +235,9 @@ function delete_email_address($address_id)
     $res = $sth->execute(array($address_id));
 
     if ($row = $sth->fetch()) {
-        delete_policy($row["policy_id"]);
         $sth2 = $dbh->prepare("DELETE FROM users WHERE id = ?");
         $sth2->execute(array($address_id));
+        delete_policy($row["policy_id"]);
 
     }
 }
@@ -270,9 +279,9 @@ function smart_delete_email_address($address_id)
         } else {
             // not the primary email address, just remove the address.
             // no need to delete anything else, until per-address is in effect
-            delete_policy($row["policy_id"]);
             $sth2 = $dbh->prepare("DELETE FROM users WHERE id = ?");
             $sth2->execute(array($address_id));
+            delete_policy($row["policy_id"]);
 
         }
         return true;
