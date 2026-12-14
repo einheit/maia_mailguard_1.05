@@ -8665,14 +8665,32 @@ sub check_mail($$$$) {
 
     if ($will_do_parts_decoding) {
        $which_section = "mime_decode-1";
-       my($ent); ($ent,$mime_err) = mime_decode($fh, $tempdir, $parts_root);
+       my($ent);
+       eval { ($ent,$mime_err) = mime_decode($fh, $tempdir, $parts_root) };
+       if ($@ ne '') {
+         my($err) = $@; chomp($err);
+         # A message with more MIME parts than we are willing to handle is
+         # dealt with like one which exceeds a limit while being unpacked:
+         # it is put on hold, with only its header section at hand. This is
+         # done only if the virus checks below are going to act on the hold;
+         # otherwise the message is refused temporarily, as it always was.
+         die "$err\n"  if $err !~ /^Maximum number of files.*exceeded/ &&
+                          $err !~ /^Exceeded storage quota/;
+         die "$err\n"  if !$enable_virus_checking || !$extra_code_antivirus ||
+                          !grep {!lookup(0,$_,@{ca('bypass_virus_checks_maps')})}
+                                @recips;
+         $hold = $err;
+         $ent = header_only_entity($fh);
+       }
        $msginfo->mime_entity($ent);
        prolong_timer($which_section);
 
-       # decoding parts can take a lot of time!
-       snmp_count('OpsDec');
-       ($hold,$any_undecipherable) =
-         Amavis::Unpackers::decompose_mail($tempdir,$file_generator_object);
+       if ($hold eq '') {
+         # decoding parts can take a lot of time!
+         snmp_count('OpsDec');
+         ($hold,$any_undecipherable) =
+           Amavis::Unpackers::decompose_mail($tempdir,$file_generator_object);
+       }
     }
 
     # need to do bad header check?
@@ -9552,6 +9570,23 @@ sub check_mail($$$$) {
 # e.g. to construct notifications. While at it, also get us some additional
 # information on sender from the header.
 #
+# Returns a MIME entity which holds just the header section of the message
+# on the given file handle. It stands in for the fully parsed entity when a
+# message has too many parts to be parsed, so that the header fields stay
+# available to the code which deals with the message afterwards.
+sub header_only_entity($) {
+  my($fh) = @_;
+  $fh->seek(0,0) or die "Can't rewind mail file: $!";
+  my(@lines); my($line);
+  while (defined($line = $fh->getline)) {
+    last  if $line =~ /^\r?\n\z/;
+    push(@lines, $line);
+  }
+  my($entity) = MIME::Entity->new;
+  $entity->head(MIME::Head->new(\@lines));
+  $entity;
+}
+
 sub ensure_mime_entity($$$$$) {
   my($msginfo, $fh, $tempdir, $virusname_list, $parts_root) = @_;
   if (!defined($msginfo->mime_entity)) {
