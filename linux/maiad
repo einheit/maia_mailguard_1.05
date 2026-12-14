@@ -1499,6 +1499,35 @@ sub exit_status_str($;$) {
   $str;
 }
 
+# Subprocesses started by run_command() and run_command_consumer() while
+# the current message is being processed. Should processing run out of
+# time, they are killed, so that a hung unpacker or virus scanner can not
+# keep this process waiting for it any longer.
+use vars qw(%subprocesses);
+
+sub forget_subprocesses() { %subprocesses = () }
+
+sub kill_subprocesses() {
+  for my $pid (keys %subprocesses) {
+    # only if it still is a running child of ours; its exit status is
+    # collected later, when the pipe to it gets closed
+    kill('KILL',$pid)  if waitpid($pid, POSIX::WNOHANG()) == 0;
+  }
+  %subprocesses = ();
+}
+
+# Seconds until the timer goes off again after it has gone off once. The
+# first expiry aborts whatever was being done; should that get caught and
+# ignored somewhere, the timer keeps coming back until it is acted upon.
+sub TIMER_REARM_SECONDS() { 5 }
+
+# What the ALRM signal handler does when the time for a message is up.
+sub child_timer_expired() {
+  kill_subprocesses();
+  alarm(TIMER_REARM_SECONDS);
+  die "timed out\n";  # do not modify the text, it is matched elsewhere!
+}
+
 sub prolong_timer($;$) {
   my($which_section, $child_remaining_time) = @_;
   if (!defined($child_remaining_time)) {
@@ -1798,6 +1827,7 @@ sub run_command($$@) {
     }
   }
   # parent
+  $subprocesses{$pid} = 1;
   do_log(5,"run_command: [$pid] $msg");
   binmode($proc_fh) or die "Can't set pipe to binmode: $!";  # dflt Perl 5.8.1
   ($proc_fh, $pid);  # return pipe file handle to the subprocess and its PID
@@ -1852,6 +1882,7 @@ sub run_command_consumer($$@) {
     }
   }
   # parent
+  $subprocesses{$pid} = 1;
   do_log(5,"run_command_consumer: [$pid] $msg");
   binmode($proc_fh) or die "Can't set pipe to binmode: $!";  # dflt Perl 5.8.1
   ($proc_fh, $pid);  # return pipe file handle to the subprocess and its PID
@@ -7324,6 +7355,12 @@ sub mime_decode($$$) {
 # $parser->extract_nested_messages(0);
   $parser->extract_nested_messages("NEST");  # parse embedded message/rfc822
   $parser->extract_uuencode(1);
+  # Do not let MIME::Parser work its way through more parts than we would
+  # be willing to keep anyway. Needs a MIME-tools which offers max_parts.
+  my($max_parts) = $Amavis::Conf::MAXFILES;
+  $max_parts = 0  if !defined $max_parts || $max_parts < 0 ||
+                     !$parser->can('max_parts');
+  $parser->max_parts($max_parts)  if $max_parts;
   my($entity);
   snmp_count('OpsDecByMimeParser');
   if (ref($fileh)) {                         # assume open file handle
@@ -7336,6 +7373,10 @@ sub mime_decode($$$) {
     local($1,$2,$3,$4);       # avoid Perl 5.8.0 & 5.8.2 bug, $1 gets tainted !
     $entity = $parser->parse_open("$tempdir/parts/$fileh");
   }
+  # with a limit set, MIME::Parser returns nothing when it is exceeded;
+  # same wording as when the limit is reached while storing the parts
+  die "Maximum number of files ($max_parts) exceeded (MIME parts)\n"
+    if $max_parts && !defined $entity;
 # my($mime_err) = $parser->last_error;  # deprecated
   my($mime_err) = $parser->results->errors;
   $mime_err=~s/\s+\z//; $mime_err=~s/[ \t\r]*\n+/; /g; $mime_err=~s/\s+/ /g;
@@ -8219,7 +8260,7 @@ sub process_request {
   binmode(STDOUT) or die "Can't set STDOUT to binmode: $!";
   binmode($sock)  or die "Can't set socket to binmode: $!";
   $| = 1;
-  local $SIG{ALRM} = sub { die "timed out\n" };  # do not modify the sig text!
+  local $SIG{ALRM} = \&Amavis::Util::child_timer_expired;  # dies "timed out\n"
   eval {
 #   if ($] < 5.006) { # Perl older than 5.6.0 did not set FD_CLOEXEC on sockets
 #     for my $mysock (@{$prop->{sock}}) { cloexec_on($mysock, $mysock) }
@@ -8541,6 +8582,7 @@ sub check_mail($$$$) {
   $msginfo->parts_root($parts_root);
   my($smtp_resp, $exit_code, $preserve_evidence); my($virus_dejavu) = 0;
   my($banned_filename_checked,$virus_presence_checked,$spam_presence_checked);
+  Amavis::Util::forget_subprocesses();
 
   # matching banned rules suggest DSN to be suppressed?
   my($banned_dsn_suppress) = 0;
@@ -8797,9 +8839,10 @@ sub check_mail($$$$) {
            $newpart_obj->type_declared('message/rfc822');
          }
          $which_section = "virus_scan";
-         # some virus scanners behave badly if interrupted,
-         # so for now just turn off the timer
-         my($remaining_time) = alarm(0);  # check time left, stop timer
+         # The timer stays on during the scan, so that a scanner which
+         # hangs can not hold up this process for good. A command line
+         # scanner still running when the time is up gets killed.
+         prolong_timer('before virus_scan');  # at least a minute for the scan
          my($av_ret);
          eval {
            my($vn, $ds);
@@ -8807,7 +8850,9 @@ sub check_mail($$$$) {
              Amavis::AV::virus_scan($tempdir, $child_task_count==1, $parts_root);
            @virusname = @$vn; @detecting_scanners = @$ds;  # copy
          };
-         prolong_timer($which_section, $remaining_time);   # restart timer
+         my($scan_err) = $@;
+         prolong_timer($which_section)  if $scan_err eq '';
+         $@ = $scan_err;
          if ($@ ne '') {
            chomp($@);
            # A scan which did not complete (including a timeout) says
@@ -9544,7 +9589,11 @@ sub check_mail($$$$) {
   my($failed) = $@ ne '' ? 1 : 0;
   if ($failed) {
     chomp($@);
-    $preserve_evidence = 1;
+    my($timed_out) = $@ =~ /\btimed out\z/ ? 1 : 0;
+    # a timeout has been acted upon here, the timer need not come back;
+    # the message stays with the MTA, so there is no evidence to preserve
+    alarm(0)  if $timed_out;
+    $preserve_evidence = 1  if !$timed_out;
     my($msg) = "$which_section FAILED: $@";
     do_log(-2, "TROUBLE in check_mail: $msg");
     $smtp_resp = "451 4.5.0 Error in processing, id=$am_id, $msg";
@@ -13374,6 +13423,10 @@ sub ask_daemon_internal {
       $output ne '' or die "Empty result from $socketname\n";
     };
     last  if $@ eq '';
+    if ($@ eq "timed out\n") {  # out of time: no retries, start afresh next time
+      $st_sock{$socketname} = undef; $st_socket_created{$socketname} = 0;
+      die "timed out\n";
+    }
     # error handling (most interesting error codes are EPIPE and ENOTCONN)
     chomp($@); my($err) = "$!"; my($errn) = 0+$!;
     ++$retries <= $max_retries
@@ -13503,56 +13556,98 @@ sub run_av {
     do_log(3,"Using $av_name: (built-in interface)");
     ($scan_status,$output,$virusnames) = &$command(@_);
   } else {
-    my(@args) = split(' ',$args);
-    if (grep { m{^(\{\}/)?\*\z} } @args) {    #  {}/* or *, list each file
+    my(@args_template) = split(' ',$args);
+    my($glob_re) = qr{^(\{\}/)?\*\z};  #  {}/* or *, list each file
+    my($lists_files) = scalar(grep { $_ =~ $glob_re } @args_template);
+    my($k) = 0; my($fnames_last) = $#{$bare_fnames};
+    my($anything_wrong) = 0; my($all_output) = '';
+    $virusnames = [];
+    # Where the arguments list each file, they are handed over in batches
+    # which stay within the size of arguments every system has to accept,
+    # with the scanner run once for each batch. Otherwise it is run once.
+    do {
+      my(@fnames);
+      if ($lists_files) {
+        my($size) = length($command) + 1;
+        for (@args_template)
+          { $size += length($_) + length($tempdir) + 8  if $_ !~ $glob_re }
+        while ($k <= $fnames_last) {
+          my($f) = $bare_fnames->[$k]; my($f_size) = 0;
+          for (@args_template) {
+            if    ($_ eq '{}/*') { $f_size += length("$tempdir/parts/$f")+1 }
+            elsif ($_ eq '*')    { $f_size += length($f)+1 }
+          }
+          # POSIX requires 4 kB as a minimum buffer size for program args;
+          # take as many file names as fit, but at least one
+          last  if @fnames && $size + $f_size > 4000;
+          push(@fnames,$f); $size += $f_size; $k++;
+        }
+      }
       # replace asterisks with bare file names (basenames) if alone or in {}/*
-      local($1);
-      @args = map { !m{^(\{\}/)?\*\z} ? $_
-
-                                  : map {$1.untaint($_)} @$bare_fnames } @args;
-    }
-    for (@args) { s[{}][$tempdir/parts]g }  # replace {} with directory name
-    # NOTE: RAV does not like '</dev/null' in its command!
-    ll(3) && do_log(3, "Using ($av_name): " . join(' ',$command,@args));
-    my($proc_fh,$pid) = run_command(undef, "&1", $command, @args);
-    while( defined($_ = $proc_fh->getline) ) { $output .= $_ }
-    my($err); $proc_fh->close or $err=$!; my($child_stat) = $?;
-    $error_str = exit_status_str($child_stat,$err);
-    my($retval) = WEXITSTATUS($child_stat);
-    local($1); chomp($output); my($output_trimmed) = $output;
-    $output_trimmed =~ s/\r\n/\n/gs;
-    $output_trimmed =~ s/([ \t\n\r])[ \t\n\r]{4,}/$1.../gs;
-    $output_trimmed = "..." . substr($output_trimmed,-800)
-      if length($output_trimmed) > 800;
-    do_log(3, "run_av: $command $error_str, $output_trimmed");
-    # braindead Perl: ""=~/x{0}/ serves as explicit default for an empty regexp
-    if (!WIFEXITED($child_stat)) {
-    } elsif (defined $sts_infected && (
-             ref($sts_infected) eq 'ARRAY'
-                  ? (grep {$_==$retval} @$sts_infected)
-                  : ""=~/x{0}/ && $output=~/$sts_infected/m)) {  # is infected
-      # test for infected first, in case both expressions match
-      $virusnames = [];  # get a list of virus names by parsing output
-      @$virusnames = ref($how_to_get_names) eq 'CODE'
-                          ? &$how_to_get_names($output)
-                          : ""=~/x{0}/ && $output=~/$how_to_get_names/gm;
-      @$virusnames = map { defined $_ ? $_ : () } @$virusnames;
-      $scan_status = 1;  # 'true' indicates virus found
-      do_log(2,"run_av ($av_name): INFECTED: ".join(", ",@$virusnames));
-    } elsif (!defined($sts_clean)) {  # clean, but inconclusive
-      # by convention: undef $sts_clean means result is inconclusive,
-      # file appears clean, but continue scanning with other av scanners,
-      # the current scanner does not want to vouch for it; useful for a
-      # scanner like jpeg checker which tests for one vulnerability only
-      do_log(3,"run_av ($av_name): clean, but inconclusive");
-    } elsif (ref($sts_clean) eq 'ARRAY' ? (grep {$_==$retval} @$sts_clean)
-                          : ""=~/x{0}/ && $output=~/$sts_clean/m) {  # is clean
-      $scan_status = 0;  # 'false' (but defined) indicates no viruses
-      do_log(5,"run_av ($av_name): clean");
-    } else {
-      $error_str = "unexpected $error_str, output=\"$output_trimmed\"";
-    }
-    $output = $output_trimmed  if length($output) > 900;
+      my(@args);
+      for my $arg (@args_template) {
+        local($1);
+        if ($arg =~ $glob_re) {
+          my($prefix) = defined $1 ? $1 : '';
+          push(@args, map { $prefix.untaint($_) } @fnames);
+        } else {
+          push(@args, $arg);
+        }
+      }
+      for (@args) { s[{}][$tempdir/parts]g }  # replace {} with directory name
+      # NOTE: RAV does not like '</dev/null' in its command!
+      ll(3) && do_log(3, "Using ($av_name): " . join(' ',$command,@args));
+      my($proc_fh,$pid) = run_command(undef, "&1", $command, @args);
+      my($t_output) = '';
+      while( defined($_ = $proc_fh->getline) ) { $t_output .= $_ }
+      my($err); $proc_fh->close or $err=$!; my($child_stat) = $?;
+      my($t_error_str) = exit_status_str($child_stat,$err);
+      my($retval) = WEXITSTATUS($child_stat);
+      local($1); chomp($t_output); my($output_trimmed) = $t_output;
+      $output_trimmed =~ s/\r\n/\n/gs;
+      $output_trimmed =~ s/([ \t\n\r])[ \t\n\r]{4,}/$1.../gs;
+      $output_trimmed = "..." . substr($output_trimmed,-800)
+        if length($output_trimmed) > 800;
+      do_log(3, "run_av: $command $t_error_str, $output_trimmed");
+      # braindead Perl: ""=~/x{0}/ serves as explicit default for an empty regexp
+      if (!WIFEXITED($child_stat)) {
+        $error_str = $t_error_str; $anything_wrong = 1;
+      } elsif (defined $sts_infected && (
+               ref($sts_infected) eq 'ARRAY'
+                    ? (grep {$_==$retval} @$sts_infected)
+                    : ""=~/x{0}/ && $t_output=~/$sts_infected/m)) { # is infected
+        # test for infected first, in case both expressions match
+        # get a list of virus names by parsing output
+        my(@t_virusnames) = ref($how_to_get_names) eq 'CODE'
+                            ? &$how_to_get_names($t_output)
+                            : ""=~/x{0}/ && $t_output=~/$how_to_get_names/gm;
+        push(@$virusnames, map { defined $_ ? $_ : () } @t_virusnames);
+        $scan_status = 1;  # 'true' indicates virus found
+        do_log(2,"run_av ($av_name): INFECTED: ".join(", ",@t_virusnames));
+      } elsif (!defined($sts_clean)) {  # clean, but inconclusive
+        # by convention: undef $sts_clean means result is inconclusive,
+        # file appears clean, but continue scanning with other av scanners,
+        # the current scanner does not want to vouch for it; useful for a
+        # scanner like jpeg checker which tests for one vulnerability only
+        do_log(3,"run_av ($av_name): clean, but inconclusive");
+      } elsif (ref($sts_clean) eq 'ARRAY' ? (grep {$_==$retval} @$sts_clean)
+                        : ""=~/x{0}/ && $t_output=~/$sts_clean/m) {  # is clean
+        # 'false' (but defined) indicates no viruses
+        $scan_status = 0  if !defined $scan_status;
+        do_log(5,"run_av ($av_name): clean");
+      } else {
+        $error_str = "unexpected $t_error_str, output=\"$output_trimmed\"";
+        $anything_wrong = 1;
+      }
+      $all_output .= "\n"  if $all_output ne '';
+      $all_output .= length($t_output) > 900 ? $output_trimmed : $t_output;
+    } while ($lists_files && !$anything_wrong && $k <= $fnames_last);
+    # one batch which the scanner could not deal with means the files in it
+    # were not checked: the result is then a failure, unless a virus was
+    # found in an earlier one
+    $scan_status = undef  if $anything_wrong && !$scan_status;
+    $output = length($all_output) > 900 ? "...".substr($all_output,-900)
+                                        : $all_output;
   }
   &$post_code(@_)  if defined $post_code;
   $virusnames = []        if !defined $virusnames;
@@ -13593,6 +13688,7 @@ sub virus_scan($$$) {
       };
       if ($@ ne '') {
         my($err) = $@; chomp($err);
+        die "timed out\n"  if $err eq "timed out";  # out of time, give up
         $err = "$av->[0] av-scanner FAILED: $err";
         do_log(-2,$err); push(@errors,$err);
         $this_status = undef;
@@ -14428,7 +14524,10 @@ sub decompose_part($$) {
     chomp($@);
     if ($@ =~ /^Exceeded storage quota/ ||
         $@ =~ /^Maximum number of files.*exceeded/) { $hold = $@ }
-    else {
+    elsif ($@ eq "timed out") {  # out of time, give up on the message
+      chdir($TEMPBASE);          # just in case
+      die "timed out\n";
+    } else {
       do_log(-1,sprintf("Decoding of %s (%s) failed, leaving it unpacked: %s",
                         $part->base_name, $part->type_long, $@));
     }
@@ -14781,138 +14880,279 @@ sub do_tar($$) {
 }
 
 # use external program to expand RAR archives
-sub do_unrar($$) {
-  my($part, $tempdir) = @_;
-  ll(4) && do_log(4, "Attempting to expand RAR archive " . $part->base_name);
+#
+# The archive is listed first, with 'unrar v'. Three listing formats are
+# understood: that of unrar 5 and later, that of older unrar versions, and
+# that of unrar-free. Members are then stored one by one from the output of
+# 'unrar p', so that nothing is written to disk under a name chosen by the
+# archive. unrar-free can not be used that way, and extracts to a directory
+# which is then tidied up.
+#
+# The archive is only replaced by its members (return value 1) when every
+# member which was listed has been stored in full. In all other cases it is
+# kept along with whatever was extracted (return value 2), so that a virus
+# scanner still gets to see it: no members could be listed, a member is
+# encrypted, has a name which can not be passed to unrar, or came out
+# shorter or longer than listed.
+#
+sub do_unrar_members($$$) {
+  my($part, $tempdir, $fn) = @_;
+  ll(4) && do_log(4, "Expanding RAR archive " . $part->base_name);
   my($decompressor_name) = basename((split(' ',$unrar))[0]);
   snmp_count("OpsDecBy\u${decompressor_name}Attempt");
-  my(@common_rar_switches) = qw(-c- -p- -av- -idp);
-  my($err, $retval, $rv1);
-  local($1,$2);
   # unrar exit codes: SUCCESS=0, WARNING=1, FATAL_ERROR=2, CRC_ERROR=3,
   #   LOCK_ERROR=4, WRITE_ERROR=5, OPEN_ERROR=6, USER_ERROR=7, MEMORY_ERROR=8,
-  #   CREATE_ERROR=9, USER_BREAK=255
-  # Check whether we can really unrar it
-  $rv1 =
-    system($unrar, 't', '-inul', @common_rar_switches, '--', $part->full_name);
-  $err = $!; $retval = retcode($rv1);
-  if ($retval == 7) {  # USER_ERROR
-    do_log(-1,"do_unrar: $unrar does not recognize all switches, "
-              . "it is probably too old. Retrying without '-av- -idp'. "
-              . "Upgrade: http://www.rarlab.com/");
-    @common_rar_switches = qw(-c- -p-);  # retry without new switches
-    $rv1 = system($unrar, 't', '-inul', @common_rar_switches, '--',
-                  $part->full_name);
-    $err = $!; $retval = retcode($rv1);
-  }
-  if (!grep { $_ == $retval } (0,1,3)) {
-    # not one of: SUCCESS, WARNING, CRC_ERROR
-    # NOTE: password protected files in the archive cause CRC_ERROR
-    do_log(4,sprintf("unrar 't' %s, command: %s",
-                     exit_status_str($rv1,$err), $unrar));
-    return 0;
-  }
+  #   CREATE_ERROR=9, NO_FILES_ERROR=10, BAD_PASSWORD=11, USER_BREAK=255
+  my($maxfiles) = $Amavis::Conf::MAXFILES;
+  my($parent_placement) = $part->mime_placement;
+  my($item_num) = 0;
+  my(@common_rar_switches) = qw(-c- -p- -idcdp);
 
-  # We have to jump hoops because there is no simple way to
-  # just list all the files
-  ll(4) && do_log(4, "Expanding RAR archive " . $part->base_name);
+  my($format);          # 5: unrar 5 or later, 4: older unrar, 'free': unrar-free
+  my(@list);            # members to extract: [name, size]
+  my($bytes, $encryptedcount, $encryptedmeta, $unparsed);
+  my($last_line, $retval, $err);
 
-  my(@list); my($hypcount) = 0; my($encryptedcount) = 0;
-  my($lcnt) = 0; my($member_name); my($bytes) = 0; my($last_line);
-  my($item_num) = 0; my($parent_placement) = $part->mime_placement;
-  my($proc_fh,$pid) =
-    run_command(undef, "&1", $unrar, 'v', @common_rar_switches, '--',
-                $part->full_name);
-  while (defined($_ = $proc_fh->getline)) {
-    $last_line = $_  if !/^\s*$/;  # keep last nonempty line
-    chomp;
-    if (/^unexpected end of archive/) {
-      last;
-    } elsif (/^------/) {
-      $hypcount++;
-      last  if $hypcount >= 2;
-    } elsif ($hypcount < 1 && /^Encrypted file:/) {
-      do_log(4,"do_unrar: ".$_);
-      $part->attributes_add('U','C');
-    } elsif ($hypcount == 1) {
-      $lcnt++;
-      if ($lcnt % 2 == 0) {  # information line (every other line)
-        if (!/^\s+(\d+)\s+(\d+)\s+(\d+%|-->|<--)/) {
-          do_log(-1,"do_unrar: can't parse info line for \"$member_name\" $_");
-        } elsif (defined $member_name) {
-          do_log(5,"do_unrar: member: \"$member_name\", size: $1");
-          if ($1 > 0) { $bytes += $1; push(@list, $member_name) }
+  # a part which carries a name and attributes only, for a member which
+  # can not be extracted
+  my($phantom_part) = sub {
+    my($name, @attr) = @_;
+    my($newpart_obj) = Amavis::Unpackers::Part->new("$tempdir/parts",$part);
+    $item_num++;
+    $newpart_obj->mime_placement("$parent_placement/$item_num");
+    $newpart_obj->name_declared($name);
+    $newpart_obj->attributes_add(@attr);
+  };
+
+  for my $attempt (1,2) {
+    $format = 5; @list = (); $last_line = undef;
+    $bytes = 0; $encryptedcount = 0; $encryptedmeta = 0; $unparsed = 0;
+    my($hypcount, $lcnt, $entries_cnt) = (0,0,0); my($member_name);
+    my($proc_fh,$pid) =
+      run_command(undef, "&1", $unrar, 'v', @common_rar_switches, '--', $fn);
+    my($ln);
+    while (defined($ln = $proc_fh->getline)) {
+      $last_line = $ln  if $ln !~ /^\s*$/;  # keep last nonempty line
+      chomp($ln);
+      local($1,$2,$3,$4,$5,$6);
+      if ($ln =~ /^unexpected end of archive/) {
+        last;
+      } elsif ($ln =~ /^------/) {
+        $hypcount++;
+        last  if $hypcount >= 2;
+      } elsif ($hypcount < 1) {  # the lines before the list of members
+        if ($ln =~ /^Details: RAR [45], (?:SFX, )?encrypted headers/) {
+          do_log(4,"do_unrar: ".$ln);
+          $encryptedmeta = 1;
+        } elsif ($ln =~ /^Encrypted file:/) {
+          do_log(4,"do_unrar: ".$ln);
+          $part->attributes_add('U','C');
+        } elsif ($ln =~ /^\s+Size\s+Packed\s+Ratio\s+Date\s+Time\s+Attr\s+CRC/) {
+          $format = 4;
+        } elsif ($ln =~ /^\s+Size\s+Date\s+Time\s+Attr\s*$/) {
+          $format = 'free';
         }
-        $member_name = undef;
-      } elsif (/^(.)(.*)\z/s) {
-        $member_name = $2; # all but the first character (space or an asterisk)
-        if ($1 eq '*') {   # member is encrypted
-          $encryptedcount++; $item_num++;
-          # make a phantom entry - carrying only name and attributes
-          my($newpart_obj)=Amavis::Unpackers::Part->new("$tempdir/parts",$part);
-          $newpart_obj->mime_placement("$parent_placement/$item_num");
-          $newpart_obj->name_declared($member_name);
-          $newpart_obj->attributes_add('U','C');
-          $member_name = undef;  # makes no sense extracting encrypted files
+      } elsif ($format eq '5') {  # one line for each member
+        if ($ln !~ /^ ([* ]) \s* (\S+) \s+ (\d+) \s+ (\d+) \s+
+                    ( \d+ % | --> | <-- | <-> ) \s+ \S+ \s+ \S+ \s+ (.*)/xs) {
+          do_log(-1,"do_unrar: can't parse info line: $ln");
+          $unparsed++;
+        } else {
+          my($enc,$attr,$size,$rest) = ($1,$2,$3,$6);
+          $maxfiles && ++$entries_cnt > $maxfiles
+            and die "Maximum number of files ($maxfiles) exceeded";
+          if ($attr =~ /^d/ || $attr =~ /^[.A-Z]*D[.A-Z]*\z/) {
+            # a directory
+          } elsif ($attr =~ /^l/) {
+            # a symbolic link has no contents of its own
+          } elsif ($rest !~ /^\S+\s+(.+)\z/s) {  # checksum, then the name
+            do_log(-1,"do_unrar: can't parse info line: $ln");
+            $unparsed++;
+          } elsif ($enc eq '*') {  # member is encrypted
+            $encryptedcount++;
+            &$phantom_part($1, 'U','C');
+          } else {
+            do_log(5,"do_unrar: member: \"$1\", size: $size");
+            if ($size > 0) { $bytes += $size; push(@list, [$1,$size]) }
+          }
+        }
+      } else {  # older unrar and unrar-free: a name line, then an info line
+        $lcnt++;
+        if ($lcnt % 2 == 0) {  # information line (every other line)
+          my($size,$attr);
+          if ($format eq 'free'
+              ? $ln =~ /^\s+(\d+)\s+\S+\s+\S+\s+(\S+)\s*\z/s
+              : $ln =~ /^\s+(\d+)\s+\d+\s+(?:\d+%|-->|<--|<->)
+                         \s+\S+\s+\S+\s+(\S+)/xs) {
+            ($size,$attr) = ($1,$2);
+          }
+          if (!defined $size) {
+            do_log(-1,"do_unrar: can't parse info line for " .
+                      "\"$member_name\": $ln");
+            $unparsed++;
+          } elsif (defined $member_name) {
+            $maxfiles && ++$entries_cnt > $maxfiles
+              and die "Maximum number of files ($maxfiles) exceeded";
+            do_log(5,"do_unrar: member: \"$member_name\", size: $size");
+            if ($attr =~ /^[dl]/ || $attr =~ /^[.A-Z]*D[.A-Z]*\z/) {
+              # a directory or a symbolic link
+            } elsif ($size > 0) {
+              $bytes += $size; push(@list, [$member_name,$size]);
+            }
+          }
+          $member_name = undef;
+        } elsif ($ln =~ /^(.)(.*)\z/s) {
+          $member_name = $2;  # all but the first character (space or '*')
+          if ($1 eq '*') {    # member is encrypted
+            $encryptedcount++;
+            &$phantom_part($member_name, 'U','C');
+            $member_name = undef;  # makes no sense extracting encrypted files
+          }
         }
       }
     }
+    # consume all remaining output to avoid broken pipe
+    do {
+      if (defined $ln) {
+        $last_line = $ln  if $ln !~ /^\s*$/;
+        $encryptedmeta = 1  if $ln =~ /\bEncryption is not supported\b/;
+      }
+    } while (defined($ln = $proc_fh->getline));
+    $err = undef; $proc_fh->close or $err = $!; $retval = retcode($?);
+    last  if $retval != 7 || $attempt > 1;
+    # USER_ERROR: a switch is not known to this program
+    do_log(-1,"do_unrar: $unrar does not recognize all switches, it is ".
+              "probably too old. Retrying without '-idcdp'. ".
+              "Upgrade: http://www.rarlab.com/");
+    @common_rar_switches = qw(-c- -p-);
   }
-  # consume all remaining output to avoid broken pipe
-  while (defined($_ = $proc_fh->getline)) { $last_line = $_  if !/^\s*$/ }
-  $err = undef; $proc_fh->close or $err = $!; $retval = retcode($?);
-  if ($retval == 3) {  # CRC_ERROR
+  local($1,$2);
+  $last_line = ''  if !defined $last_line;
+  if ($encryptedmeta || $retval == 11) {
+    # nothing can be learned about its members
+    do_log(1, sprintf("do_unrar: %s, the list of members is encrypted, ".
+                      "archive retained", $part->base_name));
+    $part->attributes_add('U','C');
+    return 2;
+  } elsif ($retval == 3) {  # CRC_ERROR
     do_log(4,"do_unrar: CRC_ERROR - undecipherable");
     $part->attributes_add('U');
-  }
-  my($fn) = $part->full_name;
-  if (!$bytes && $retval==0 && $last_line =~ /^\Q$fn\E is not RAR archive$/) {
-    do_log(4,"do_unrar: ".$last_line);
-    return 0;
-  } elsif ($last_line !~ /^\s*(\d+)\s+(\d+)/s) {
-    do_log(4,"do_unrar: unable to obtain orig total size: $last_line");
-  } else {
-    do_log(4,"do_unrar: summary size: $2, sum of sizes: $bytes")
-      if abs($bytes - $2) > 100;
-    $bytes = $2  if $2 > $bytes;
-  }
-  consumed_bytes($bytes, 'do_unrar-pre', 1);  # pre-check on estimated size
-  snmp_count("OpsDecBy\u${decompressor_name}");
-  if ($retval==0) {}  # SUCCESS
-  elsif ($retval==1 && @list && $bytes > 0) {}  # WARNING, probably still ok
-  else {              # WARNING and suspicious, or really bad
+  } elsif ($retval == 0) {  # SUCCESS
+  } elsif ($retval == 1 && @list && $bytes > 0) {  # WARNING, probably still ok
+  } else {                  # WARNING and suspicious, or really bad
     die ("unrar: can't get a list of archive members: " .
          exit_status_str($?,$err) ."; ".$last_line);
   }
-  if (!@list) {
-    do_log(4,"do_unrar: no archive members, or not an archive at all");
-#***return 0  if $exec;
+  if (!@list && !$encryptedcount && !$unparsed &&
+      $last_line =~ /^\Q$fn\E is not RAR archive$/) {
+    do_log(4,"do_unrar: ".$last_line);
+    return 0;
+  }
+  # the summary line: unpacked size is the first number with unrar 5 and
+  # later, and follows the number of files with the other two
+  if ($last_line !~ /^\s*(\d+)\s+(\d+)/s) {
+    do_log(4,"do_unrar: unable to obtain orig total size: $last_line");
   } else {
-  # my $rv = store_mgr($tempdir, $part, \@list, $unrar,
-  #                    qw(p -inul -kb), @common_rar_switches, '--',
-  #                    $part->full_name);
+    my($total) = $format eq '5' ? $1 : $2;
+    do_log(4,"do_unrar: summary size: $total, sum of sizes: $bytes")
+      if abs($bytes - $total) > 100;
+    $bytes = $total  if $total > $bytes;
+  }
+  consumed_bytes($bytes, 'do_unrar-pre', 1);  # pre-check on estimated size
+  snmp_count("OpsDecBy\u${decompressor_name}");
+
+  my($incomplete) = 0;  # members which are not there in full
+  if (!@list) {
+    do_log(4,"do_unrar: no archive members could be listed");
+  } elsif ($format eq 'free') {
+    # unrar-free has no reliable way of writing a member to its output
+    my($listed_bytes) = 0;  $listed_bytes += $_->[1]  for @list;
+    mkdir("$tempdir/parts/rar", 0750)
+      or die "Can't mkdir $tempdir/parts/rar: $!";
     my($proc_fh,$pid) =
-      run_command(undef, "&1", $unrar, qw(x -inul -ver -o- -kb),
-                  @common_rar_switches, '--',
-                  $part->full_name, "$tempdir/parts/rar/");
-    my($output) = ''; while (defined($_ = $proc_fh->getline)) { $output .= $_ }
-    my($err); $proc_fh->close or $err = $!; my($retval) = retcode($?);
-    if (!grep { $_ == $retval } (0,1,3)) {  # not one of: SUCCESS, WARNING, CRC
-      do_log(-1, 'unrar '.exit_status_str($?,$err));
+      run_command(undef, "&1", $unrar, qw(x -inul -o-), @common_rar_switches,
+                  '--', $fn, "$tempdir/parts/rar/");
+    while (defined($_ = $proc_fh->getline)) {}
+    my($err1); $proc_fh->close or $err1 = $!;
+    if (!grep { $_ == retcode($?) } (0,1,3)) {
+      do_log(-1, 'unrar '.exit_status_str($?,$err1));
     }
+    my($extracted_bytes) = 0;
     my($errn) = lstat("$tempdir/parts/rar") ? 0 : 0+$!;
     if ($errn != ENOENT) {
-      my($b) = flatten_and_tidy_dir("$tempdir/parts/rar","$tempdir/parts",$part);
-      consumed_bytes($b, 'do_unrar');
+      ($extracted_bytes) =
+        flatten_and_tidy_dir("$tempdir/parts/rar","$tempdir/parts",$part);
+      consumed_bytes($extracted_bytes, 'do_unrar');
+    }
+    if ($extracted_bytes != $listed_bytes) {
+      do_log(1, "do_unrar: $extracted_bytes bytes extracted, ".
+                "$listed_bytes bytes listed");
+      $incomplete++;
+    }
+  } else {
+    for my $member (@list) {
+      my($name,$size) = @$member;
+      if ($name =~ /^\@/) {
+        # unrar would take it for the name of a file holding a list of names
+        do_log(1, "do_unrar: not extracting a member with an unsafe name: ".
+                  "\"$name\"");
+        &$phantom_part($name, 'U');
+        $incomplete++;
+        next;
+      }
+      my($newpart_obj) = Amavis::Unpackers::Part->new("$tempdir/parts",$part);
+      $item_num++;
+      $newpart_obj->mime_placement("$parent_placement/$item_num");
+      $newpart_obj->name_declared($name);  # store tainted name
+      my($newpart) = $newpart_obj->full_name;
+      do_log(5,"do_unrar: extracting \"$name\" to file $newpart");
+      my($proc_fh,$pid) =
+        run_command(undef, undef, $unrar, 'p', '-inul', @common_rar_switches,
+                    '--', $fn, untaint($name));
+      my($rv,$rerr) = run_command_copy($newpart,$proc_fh);
+      my($stored) = 0 + (-s $newpart);
+      $newpart_obj->size($stored);
+      if (retcode($rv) != 0 || $stored != $size) {
+        do_log(1, sprintf("do_unrar: member \"%s\": %d of %d bytes, %s",
+                          $name, $stored, $size, exit_status_str($rv,$rerr)));
+        $newpart_obj->attributes_add('U');
+        $incomplete++;
+      }
     }
   }
-  if ($encryptedcount) {
+  if (!@list || $incomplete || $encryptedcount || $unparsed) {
     do_log(1, sprintf(
-      "do_unrar: %s, %d members are encrypted, %s extracted, archive retained",
-      $part->base_name, $encryptedcount, !@list ? 'none' : 0+@list ));
+      "do_unrar: %s, not every member could be extracted (%d listed, ".
+      "%d not there in full, %d encrypted, %d lines of the listing not ".
+      "understood), archive retained",
+      $part->base_name, scalar(@list), $incomplete, $encryptedcount,
+      $unparsed));
     return 2;
   }
   1;
+}
+
+# The programs are not given the archive under the name it has among the
+# other parts of the message (p001, p002, ...): unrar-free 0.3 takes files
+# with such names in one directory for the volumes of one archive, and then
+# fails to read any of them. They get a hard link to it instead, by itself in
+# a directory of its own.
+#
+sub do_unrar($$) {
+  my($part, $tempdir) = @_;
+  my($srcdir) = "$tempdir/parts/rar-src";  my($fn) = "$srcdir/archive.rar";
+  mkdir($srcdir, 0750) or die "Can't mkdir $srcdir: $!";
+  my($sts) = eval {
+    link($part->full_name, $fn)
+      or die sprintf("Can't link %s to %s: %s", $part->full_name, $fn, $!);
+    do_unrar_members($part, $tempdir, $fn);
+  };
+  my($eval_stat) = $@;
+  my($errn) = lstat($fn) ? 0 : 0+$!;
+  $errn == ENOENT or unlink($fn) or die "Can't remove $fn: $!";
+  rmdir($srcdir) or die "Can't remove directory $srcdir: $!";
+  die $eval_stat  if $eval_stat ne '';
+  $sts;
 }
 
 # use external program to expand LHA archives
@@ -15103,12 +15343,14 @@ sub do_tnef($$) {
   }
   my($item_num) = 0; my($parent_placement) = $part->mime_placement;
   for my $a ($tnef->message, $tnef->attachments) {
-    if (my $dh = $a->datahandle) {
+   # data may be carried in either of these two attributes, unpack both
+   for my $attr_name (qw(AttachData Attachment)) {
+    if (my $dh = $a->datahandle($attr_name)) {
       my($newpart_obj) = Amavis::Unpackers::Part->new("$tempdir/parts",$part);
       $item_num++; $newpart_obj->mime_placement("$parent_placement/$item_num");
       $newpart_obj->name_declared([$a->name, $a->longname]);
-      $newpart_obj->size($a->size);
-      consumed_bytes($a->size, 'do_tnef');
+      $newpart_obj->size($a->size($attr_name));
+      consumed_bytes($a->size($attr_name), 'do_tnef');
       my($newpart) = $newpart_obj->full_name;
       my($outpart) = IO::File->new;
       $outpart->open($newpart, untaint(O_CREAT|O_EXCL|O_WRONLY), 0640)
@@ -15123,6 +15365,7 @@ sub do_tnef($$) {
       }
       $outpart->close or die "Can't close $newpart: $!";
     }
+   }
   }
   $tnef->purge;
   chdir($TEMPBASE) or die "Can't chdir to $TEMPBASE: $!";
@@ -15303,19 +15546,30 @@ sub do_executable($$) {
 
   ll(4) && do_log(4,"Check whether ".$part->base_name.
                     " is a self-extracting archive");
+  # A failure of an unpacker is ignored here, the file may simply not be
+  # an archive of that kind. Running into the storage quota or the limit
+  # on the number of files is different: it is passed on to the caller,
+  # like it is for any other archive.
+  my($limit_exceeded) = sub {
+    $_[0] =~ /^Exceeded storage quota/ ||
+    $_[0] =~ /^Maximum number of files.*exceeded/;
+  };
   # ZIP?
   return 2  if eval { do_unzip($part, $tempdir) };
   chomp($@);
+  die "$@\n"  if &$limit_exceeded($@);
   do_log(-1,"do_executable/do_unzip failed, ignoring: $@")  if $@ ne '';
 
   # RAR?
   return 2  if defined $unrar && eval { do_unrar($part, $tempdir) };
   chomp($@);
+  die "$@\n"  if &$limit_exceeded($@);
   do_log(-1,"do_executable/do_unrar failed, ignoring: $@")  if $@ ne '';
 
   # LHA?
   return 2  if defined $lha && eval { do_lha($part, $tempdir) };
   chomp($@);
+  die "$@\n"  if &$limit_exceeded($@);
   do_log(-1,"do_executable/do_lha failed, ignoring: $@")    if $@ ne '';
 
 # # ARJ?
