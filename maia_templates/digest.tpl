@@ -63,6 +63,9 @@ Confirms that everything else listed above was classified correctly, and clears 
 </table></div>
 [% END -%]
 [% END -%]
+[% IF expiry_period -%]
+<p>Quarantined items are held for a maximum of [% expiry_period | html %] days before being automatically deleted.</p>
+[% END -%]
 <p>For further information or assistance with Maia Mailguard, contact [% admin_email | html %].</p>
 </body></html>
 

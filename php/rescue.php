@@ -115,6 +115,67 @@ if (array_key_exists('token', $_GET)
     require_once "./locale/$display_language/reportspam.php";
     require_once "./locale/$display_language/wblist.php";
 
+    // A link in a digest only asks. Nothing is released, reported or added to
+    // a list until the confirmation form comes back as a POST, and
+    // authcheck.php accepts a POST only with this session's form token. A
+    // program that merely opens the links in a mail therefore changes nothing.
+    $digest_types = array("ham"        => "'H'",
+                          "spam"       => "'S','P'",
+                          "virus"      => "'V'",
+                          "attachment" => "'F'",
+                          "header"     => "'B'");
+    $confirmed = ($_SERVER['REQUEST_METHOD'] == 'POST');
+    $do_wblist = $confirmed && !empty($_POST['wblist']);
+    if (!$confirmed) {
+        require_once "./locale/$display_language/viewmail.php";
+        require_once "smarty.php";
+        $messages = array();
+        if (isset($digest_types[$type])) {
+            $select = "SELECT maia_mail.received_date, maia_mail.sender_email, maia_mail.subject " .
+                      "FROM maia_mail, maia_mail_recipients " .
+                      "WHERE maia_mail.id = maia_mail_recipients.mail_id " .
+                      "AND maia_mail_recipients.type IN (" . $digest_types[$type] . ") " .
+                      "AND maia_mail_recipients.token = ? " .
+                      "AND  SUBSTRING(maia_mail_recipients.token FROM 1 FOR 7) <> 'expired' " .
+                      "AND maia_mail_recipients.recipient_id = ?";
+            $sth = $dbh->prepare($select);
+            $sth->execute(array($token, $euid));
+            while ($row = $sth->fetch()) {
+                $subject = (string) $row["subject"];
+                if ($subject == "") {
+                    $subject = "(" . $lang['text_no_subject'] . ")";
+                }
+                $messages[] = array(
+                    "received" => htmlspecialchars((string) $row["received_date"], ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8'),
+                    "sender"   => htmlspecialchars((string) $row["sender_email"], ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8'),
+                    "subject"  => htmlspecialchars($subject, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8'));
+            }
+        }
+        $keep = array();
+        foreach (array('id', 'euid', 'token', 'user_token', 'type') as $name) {
+            if (isset($_GET[$name])) {
+                $keep[$name] = trim($_GET[$name]);
+            }
+        }
+        $is_ham = ($type == "ham");
+        $smarty->assign('confirm_messages', $messages);
+        $smarty->assign('confirm_counts', array());
+        if (count($messages) > 0) {
+            $smarty->assign('confirm_text', $lang[$is_ham ? 'text_digest_confirm_report' : 'text_digest_confirm_release']);
+            $smarty->assign('confirm_button', $lang[$is_ham ? 'link_report' : 'link_rescue']);
+            $smarty->assign('confirm_wblist_label', $lang[$is_ham ? 'link_blacklist' : 'link_whitelist']);
+        } else {
+            $smarty->assign('confirm_text', $lang['text_digest_nothing']);
+            $smarty->assign('confirm_button', '');
+            $smarty->assign('confirm_wblist_label', '');
+        }
+        $smarty->assign('confirm_wblist_checked', array_key_exists('wblist', $_GET));
+        $smarty->assign('confirm_action',
+            htmlspecialchars("rescue.php" . $msid . http_build_query($keep), ENT_QUOTES, 'UTF-8'));
+        $smarty->display("digest-confirm.tpl");
+        exit;
+    }
+
         $message = "";
     switch($type) {
 case "ham":  //Ok, this isn't really "releasing", but the logic is the same.
@@ -138,7 +199,7 @@ case "ham":  //Ok, this isn't really "releasing", but the logic is the same.
           {
         $mail_id = $row["id"];
         $sender  = $row["sender_email"];
-        if (array_key_exists('wblist', $_GET)) {
+        if ($do_wblist) {
             $message .= $lang[add_address_to_wb_list($euid, $sender, "B")];
             $message .= "<br>";
         }
@@ -171,7 +232,7 @@ case "spam":
           {
               $mail_id = $row["id"];
               $sender  = $row["sender_email"];
-        if (array_key_exists('wblist', $_GET)) {
+        if ($do_wblist) {
             $message .= $lang[add_address_to_wb_list($euid, $sender, "W")];
             $message .= "<br>";
         }
@@ -204,7 +265,7 @@ case "virus":
          {
         $mail_id = $row["id"];
         $sender  = $row["sender_email"];
-        if (array_key_exists('wblist', $_GET)) {
+        if ($do_wblist) {
             $message .= $lang[add_address_to_wb_list($euid, $sender, "W")];
             $message .= "<br>";
         }
@@ -237,7 +298,7 @@ case "attachment":
          {
         $mail_id = $row["id"];
         $sender  = $row["sender_email"];
-        if (array_key_exists('wblist', $_GET)) {
+        if ($do_wblist) {
             $message .= $lang[add_address_to_wb_list($euid, $sender, "W")];
             $message .= "<br>";
         }
@@ -269,7 +330,7 @@ case "header":
          {
         $mail_id = $row["id"];
         $sender  = $row["sender_email"];
-        if (array_key_exists('wblist', $_GET)) {
+        if ($do_wblist) {
             $message .= $lang[add_address_to_wb_list($euid, $sender, "W")];
             $message .= "<br>";
         }
