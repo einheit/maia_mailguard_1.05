@@ -284,6 +284,7 @@ BEGIN {
     'unpack' => [qw(
       $file $arc $gzip $bzip2 $lzop $lha $unarj $uncompress $unfreeze
       $unrar $zoo $pax $cpio $ar $rpm2cpio $cabextract $ripole
+      $sevenzip
     )],
     'sa' => [qw(
       $helpers_home $dspam
@@ -793,12 +794,16 @@ $map_full_type_to_short_type_re = Amavis::Lookup::RE->new(
   [qr/^gzip compressed\b/             => 'gz'],
   [qr/^bzip compressed\b/             => 'bz'],
   [qr/^bzip2 compressed\b/            => 'bz2'],
+  [qr/^xz compressed\b/i              => 'xz'],
   [qr/^lzip compressed\b/             => 'lzip'],
+  [qr/^lzma compressed\b/i            => 'lzma'],
   [qr/^lrz compressed\b/              => 'lrz'],
   [qr/^lzop compressed\b/             => 'lzo'],
   [qr/^LZ4 compressed\b/              => 'lz4'],
+  [qr/^Zstandard compressed\b/i       => 'zst'],
   [qr/^compress'd/                    => 'Z'],
   [qr/^Zip archive\b/i                => 'zip'],
+  [qr/^7-zip archive\b/i              => '7z'],
   [qr/^RAR archive\b/i                => 'rar'],
   [qr/^LHa.*\barchive\b/i             => 'lha'],  # or .lzh
   [qr/^ARC archive\b/i                => 'arc'],
@@ -814,6 +819,7 @@ $map_full_type_to_short_type_re = Amavis::Lookup::RE->new(
   [qr/^(Transport Neutral Encapsulation Format|TNEF)\b/i => 'tnef'],
   [qr/^Microsoft Cabinet (file|archive)\b/i => 'cab'],
   [qr/^InstallShield Cabinet file\b/  => 'installshield'],
+  [qr/^ISO 9660 CD-ROM filesystem\b/i => 'iso'],
 
   [qr/^(uuencoded|xxencoded)\b/i      => 'uue'],
   [qr/^binhex\b/i                     => 'hqx'],
@@ -10257,7 +10263,7 @@ sub find_external_programs($) {
   my($path_list_ref) = @_;
   for my $f (qw($file $arc $gzip $bzip2 $lzop $lha $unarj $uncompress
                 $unfreeze $unrar $zoo $pax $cpio $ar $rpm2cpio $cabextract
-                $ripole $dspam))
+                $ripole $dspam $sevenzip))
   {
     my($g) = $f;
     $g =~ s/\$/Amavis::Conf::/;
@@ -10271,6 +10277,17 @@ sub find_external_programs($) {
               $daemon_chroot_dir ne '' ? "(chroot: $daemon_chroot_dir/) " : '',
               $found));
     }
+  }
+  if (!defined $Amavis::Conf::pax) {
+    # cpio and rpm archives are left to 7-Zip, if the full program is there
+    # (7za and 7zr do not read them); $sevenzip comes with the 7-Zip decoder
+    my($sz) = $Amavis::Conf::sevenzip;
+    my($by_7zip) = defined $sz && $sz ne '' && $sz !~ m{(?:^|/)7z[ar](?:\s|\z)};
+    do_log(-1, 'No $pax: tar archives will be read with Archive::Tar, '.
+               'cpio and rpm archives '.
+               ($by_7zip ? 'will be unpacked with 7-Zip'
+                         : 'will not be unpacked').
+               ' ($cpio is not used for unpacking)');
   }
   # map program name hints to full paths
   my($tier) = 'primary';  # primary, secondary, ...   av scanners
@@ -14278,18 +14295,31 @@ sub decompose_part($$) {
     grep(/^gz\z/,@ts)   && return do_gunzip($part,$tempdir);  # fallback
     grep(/^lzo\z/,@ts)  && defined $lzop
               && return do_uncompress($part,$tempdir,"$lzop -d");
-    grep(/^rpm\z/,@ts)  && defined $rpm2cpio && (defined $pax || defined $cpio)
+    # Mail is never unpacked with cpio: its --no-absolute-filenames option
+    # can not be relied upon to keep the extracted files inside the target
+    # directory (CVE-2015-1197). With pax(1) at hand, tar, cpio and rpm
+    # archives are unpacked with it. Without it tar archives are read with
+    # Archive::Tar, and cpio and rpm archives are left to 7-Zip further down;
+    # with no 7-Zip either they stay packed, as they are handed to the virus
+    # scanner anyway.
+    grep(/^rpm\z/,@ts)  && defined $rpm2cpio && defined $pax
               && return do_uncompress($part,$tempdir,$rpm2cpio);
-    grep(/^(cpio|tar)\z/,@ts) && (defined $pax || defined $cpio)
-              && return do_pax_cpio($part,$tempdir, $pax || $cpio);
+    grep(/^(cpio|tar)\z/,@ts) && defined $pax
+              && return do_pax_cpio($part,$tempdir,$pax);
     grep(/^tar\z/,@ts)  && return do_tar($part,$tempdir);  # fallback
     grep(/^deb\z/,@ts)  && defined $ar
               && return do_ar($part,$tempdir);
 #   grep(/^a\z/,@ts)    && defined $ar   # unpacking .a seems like overkill
 #             && return do_ar($part,$tempdir);
+    grep(/^zip\z/,@ts)  && sevenzip_reads('zip')
+              && return do_7zip_or_unzip($part,$tempdir);
     grep(/^zip\z/,@ts)  && return do_unzip($part,$tempdir);
     grep(/^rar\z/,@ts)  && defined $unrar
               && return do_unrar($part,$tempdir);
+    # 7-Zip is preferred for LHA archives: amavis no longer uses the lha
+    # program for them, considering it unsafe
+    grep(/^(lha|lzh)\z/,@ts) && sevenzip_reads('lha')
+              && return do_7zip($part,$tempdir,$sevenzip);
     grep(/^(lha|lzh)\z/,@ts) && defined $lha
               && return do_lha($part,$tempdir);
     grep(/^arc\z/,@ts)  && defined $arc
@@ -14303,6 +14333,9 @@ sub decompose_part($$) {
     grep(/^doc\z/,@ts)  && defined $ripole
               && return do_ole($part,$tempdir);
     grep(/^tnef\z/,@ts) && return do_tnef($part,$tempdir);
+    # 7-Zip: the only decoder for 7z, xz, lzma, zst and iso; for other
+    # types it steps in when the program meant for them is not installed
+    sevenzip_reads(@ts) && return do_7zip($part,$tempdir,$sevenzip);
     grep(/^exe\z/,@ts)  && return do_executable($part,$tempdir);
 
     # Falling through (e.g. HTML) - no match, consider atomic
@@ -14637,6 +14670,15 @@ sub do_gunzip($$) {
 # untar any tar archives with Archive-Tar, extract each file individually
 sub do_tar($$) {
   my($part, $tempdir) = @_;
+  # Archive::Tar keeps the whole archive in memory. Leave big archives
+  # packed instead; the virus scanner gets the archive itself in any case.
+  my($max_size) = 32*1024*1024;
+  my($size) = -s $part->full_name;
+  if (defined $size && $size > $max_size) {
+    do_log(1, sprintf("do_tar: %s is too big to be read in memory ".
+                      "(%d bytes), leaving it packed", $part->base_name, $size));
+    return 0;
+  }
   snmp_count('OpsDecByArTar');
   # Work around bug in Archive-Tar
   my $tar = eval { Archive::Tar->new($part->full_name) };
@@ -15172,9 +15214,12 @@ sub do_pax_cpio($$$) {
   ll(4) && do_log(4,sprintf("Expanding archive %s, using %s",
                             $part->base_name, $archiver_name));
   my($is_pax) = $archiver_name =~ /^cpio/i ? 0 : 1;
-  do_log(-1,"WARN: Using $archiver_name instead of pax can be a security ".
-            "risk; please add:  \$pax='pax';  to maiad.conf and check that ".
-            "the pax(1) utility is available on the system!")  if !$is_pax;
+  if (!$is_pax) {  # e.g. $pax set to a cpio program in maiad.conf
+    do_log(-1,"WARN: not unpacking with $archiver_name, it is a security ".
+              "risk; please make the pax(1) utility available and set:  ".
+              "\$pax='pax';  in maiad.conf");
+    return 0;
+  }
   my(@cmdargs) = $is_pax ? qw(-v) : qw(-i -t -v);
   my($proc_fh,$pid) = run_command($part->full_name, undef, $archiver,@cmdargs);
   my($bytes) = 0; local($1,$2,$3);
@@ -15306,6 +15351,247 @@ sub do_cabextract($$) {
   my($b) = flatten_and_tidy_dir("$tempdir/parts/cab", "$tempdir/parts", $part);
   consumed_bytes($b, 'do_cabextract');
   1;
+}
+
+# 7-Zip comes as several programs which differ in the archive types they
+# read: 7zr reads 7z, xz and lzma only, 7za adds the common types, and the
+# full programs 7zz and 7z read the rest. The types follow @decoders of
+# amavis 2.15.0. Returns true if the program found at startup reads any of
+# the given (short) file types.
+#
+sub sevenzip_reads(@) {
+  my(@ts) = @_;
+  return 0  if !defined $sevenzip || $sevenzip eq '';
+  my($prog) = basename((split(' ',$sevenzip))[0]);
+  my($types) = '7z|lzma|xz';
+  $types .= '|zip|bz2|Z|cab|gz|tar|zst'               if $prog ne '7zr';
+  $types .= '|arj|cpio|deb|iso|lha|lzh|rar|rpm'
+    if $prog ne '7zr' && $prog ne '7za';
+  scalar(grep { /^(?:$types)\z/ } @ts);
+}
+
+# ZIP archives go to 7-Zip first when it is at hand, as in amavis: it reads
+# ZIP64 archives and compression methods which Archive::Zip does not. If
+# 7-Zip can not make sense of the archive, Archive::Zip gets its turn.
+#
+# The archive is always kept along with the members extracted from it. A ZIP
+# file is read from the directory at its end, and what that directory leaves
+# out is not extracted: with two archives joined into one file a program
+# sees the members of one of them only. A virus scanner handed the file
+# itself gets to see all of it.
+#
+sub do_7zip_or_unzip($$) {
+  my($part, $tempdir) = @_;
+  my($sts) = eval { do_7zip($part,$tempdir,$sevenzip) };
+  if ($@ ne '') {
+    my($err) = $@; chomp($err);
+    my($ch_ref) = $part->children;
+    # Running into a limit is not a failure of the decoder, pass it on. So
+    # is a failure which comes after members were extracted: Archive::Zip
+    # would extract them once more, and they would count twice.
+    die "$err\n"  if $err =~ /^Exceeded storage quota/ ||
+                     $err =~ /^Maximum number of files.*exceeded/ ||
+                     $err =~ /^timed out\b/ ||
+                     ($ch_ref && @$ch_ref);
+    do_log(1,sprintf("do_7zip failed on %s, trying Archive::Zip: %s",
+                     $part->base_name, $err));
+    $sts = 0;
+  }
+  return 2  if $sts;
+  do_unzip($part,$tempdir) ? 2 : 0;
+}
+
+# Unpack an archive with 7-Zip (7zz, 7z, or one of the reduced 7za and 7zr).
+#
+# Based on do_7zip of amavis 2.15.0, with these differences:
+# - a password is always supplied. Without one 7-Zip asks for it, and on
+#   getting no answer gives up on the whole archive as soon as it meets an
+#   encrypted member. Given a wrong one it reports such members and carries
+#   on with the rest, which also makes it unnecessary to name the members
+#   to be extracted on its command line;
+# - a compressed stream (xz, lzma, bzip2, zstd, ...) carries no dependable
+#   size of its contents, so it is decompressed through a pipe and charged
+#   to the storage quota as it arrives, the way do_uncompress does it. Only
+#   archives which state the size of each member are extracted to disk, after
+#   the sum of these sizes has been checked against the quota;
+# - members are only looked for in the part of the listing where 7-Zip
+#   lists them, and sizes are summed up no matter what else a line of
+#   listing made of member names and comments may be taken for;
+# - the archive is retained when some of it could not be extracted;
+# - whatever was extracted before a failure is still examined, and the
+#   directory used for extraction is not left behind.
+#
+sub do_7zip($$$) {
+  my($part, $tempdir, $archiver) = @_;
+  ll(4) && do_log(4, "Expanding 7-Zip archive " . $part->base_name);
+  my(@cmd) = split(' ',$archiver);
+  my($decompressor_name) = basename($cmd[0]);
+  snmp_count("OpsDecBy\u${decompressor_name}Attempt");
+  my($fn) = $part->full_name;
+  my($outdir) = "$tempdir/parts/7zip";
+  my(@common) = ('-bd', '-y', '-pmaiad-has-no-password', "-w$tempdir/parts");
+
+  # list the archive in the 'technical' format: its properties come first,
+  # then a line of dashes, then one paragraph of 'Key = value' lines for
+  # each member, with an empty line after each paragraph
+  my($proc_fh,$pid) =
+    run_command(undef, '&1', @cmd, 'l', '-slt', @common, '--', $fn);
+  my($type,$in_members,$cant_open,$enc_archive,$last_line);
+  my($bytes,$entries_cnt,$mem_cnt,$unknown_size,$any_encrypted) = (0,0,0,0,0);
+  my(@enc_names); my($single_name);
+  my($name,$size,$dir,$enc,$seen);  # of the member paragraph being read
+  my($end_of_member) = sub {
+    my($nm) = defined $name ? $name : '';  # a compressed stream has no name
+    if (!$seen) {
+      # empty paragraph
+    } elsif ($dir) {
+      do_log(5,sprintf('do_7zip: member: "%s" (skipped directory)', $nm));
+    } else {
+      if ($entries_cnt++, $MAXFILES && $entries_cnt > $MAXFILES)
+        { die "Maximum number of files ($MAXFILES) exceeded\n" }
+      if ($enc) {
+        do_log(5,sprintf('do_7zip: member: "%s", %s bytes (encrypted)',
+                         $nm, defined $size ? $size : '?'));
+        $any_encrypted = 1;
+        push(@enc_names,$name)  if defined $name;
+      } else {
+        do_log(5,sprintf('do_7zip: member: "%s", %s bytes',
+                         $nm, defined $size ? $size : '?'));
+        $mem_cnt++; $single_name = $name;
+        $unknown_size++  if !defined $size;
+      }
+    }
+    undef $name; undef $size; undef $dir; undef $enc; undef $seen;
+  };
+  my($ln);
+  while (defined($ln = $proc_fh->getline)) {
+    $ln =~ s/\r?\n\z//;  local($1);
+    $last_line = $ln  if $ln =~ /\S/;
+    if ($ln =~ /^(?:ERROR: .*)?Can(?:not| not) open encrypted archive\b/) {
+      $enc_archive = 1;
+    } elsif ($ln =~ /^(?:ERROR:\ .*)? Can(?:not|\ not|'t)\ open\ (?:the\ )?
+                     file\ as\ (?:an\ )?archive\b/x) {
+      $cant_open = 1;
+    } elsif (!$in_members) {
+      if    ($ln eq '----------')        { $in_members = 1 }
+      elsif ($ln =~ /^Type = (.*)\z/s)   { $type = $1  if !defined $type }
+    } elsif ($ln !~ /\S/)                { &$end_of_member() }
+    elsif ($ln =~ /^Path = (.*)\z/s)     { $name = $1; $seen = 1 }
+    elsif ($ln =~ /^Size = ([0-9]*)\z/s) {
+      $seen = 1;
+      # every size counts, even when a line is not what it appears to be
+      if ($1 ne '') { $size = $1; $bytes += $1 }
+    }
+    elsif ($ln =~ /^Folder = \+\z/s)       { $dir = 1 }
+    elsif ($ln =~ /^Attributes = D/s)      { $dir = 1 }
+    elsif ($ln =~ /^Encrypted = \+\z/s)    { $enc = 1 }
+  }
+  &$end_of_member();
+  my($err); $proc_fh->close or $err = $!;
+  my($rv) = $?;
+  if ($enc_archive) {
+    do_log(4,sprintf("do_7zip: %s is an encrypted archive, not even its ".
+                     "list of members can be read", $part->base_name));
+    $part->attributes_add('U','C');
+    return 0;  # nothing to be done about it, leave it as it is
+  }
+  if ($cant_open) {
+    do_log(2,sprintf("do_7zip: %s can not open %s (%s) as an archive",
+                     $decompressor_name, $part->base_name, $part->type_long));
+    return 0;
+  }
+  if (($rv & 0xff) || ($rv >> 8) > 1) {  # exit status 1 is a warning
+    die sprintf("can't get a list of archive members: %s; %s\n",
+                exit_status_str($rv,$err), $last_line);
+  }
+  if ($entries_cnt < 1) {
+    do_log(4,"do_7zip: no archive members in ".$part->base_name);
+    return 0;
+  }
+  snmp_count("OpsDecBy\u${decompressor_name}");
+
+  # members which can not be decrypted are still made known by their name
+  my($parent_placement) = $part->mime_placement;
+  my($item_num) = 0;
+  for my $enc_name (@enc_names) {
+    my($newpart_obj) = Amavis::Unpackers::Part->new("$tempdir/parts",$part);
+    $item_num++; $newpart_obj->mime_placement("$parent_placement/$item_num");
+    $newpart_obj->name_declared($enc_name);
+    $newpart_obj->attributes_add('U','C');
+  }
+  my($retval) = $any_encrypted ? 2 : 1;
+  return $retval  if $mem_cnt < 1;  # nothing there which could be extracted
+
+  my($is_stream) = defined $type && $type =~
+    /^(?:xz|lzma|lzma86|gzip|bzip2|Z|zstd|lz4|lz5|lizard|brotli|lzip|ppmd)\z/i;
+  if ($mem_cnt == 1 && !$any_encrypted && ($is_stream || $unknown_size)) {
+    # a compressed stream: copy what comes out of it, minding the quota
+    my($newpart_obj) = Amavis::Unpackers::Part->new("$tempdir/parts",$part);
+    $newpart_obj->mime_placement("$parent_placement/1");
+    $newpart_obj->name_declared($single_name)
+      if defined $single_name && $single_name ne '';
+    ($proc_fh,$pid) = run_command(undef, '/dev/null', @cmd, 'x', '-so',
+                                  @common, '--', $fn);
+    my($rv2,$rerr) = run_command_copy($newpart_obj->full_name, $proc_fh);
+    if ($rv2) {
+      die sprintf("Error running %s on %s, %s\n", $decompressor_name,
+                  $part->base_name, exit_status_str($rv2,$rerr));
+    }
+    return $retval;
+  }
+  $unknown_size == 0
+    or die "the archive does not tell the size of $unknown_size of its ".
+           "members, not extracting it\n";
+  consumed_bytes($bytes, 'do_7zip-pre', 1);  # pre-check on stated sizes
+
+  my($output_tail) = '';  my($failure);
+  eval {
+    my($errn) = lstat($outdir) ? 0 : 0+$!;
+    $errn == ENOENT  or die "$outdir is in the way\n";
+    ($proc_fh,$pid) = run_command(undef, '&1', @cmd, 'x', @common,
+                                  "-o$outdir", '--', $fn);
+    while (defined($ln = $proc_fh->getline)) {
+      $output_tail = $ln  if $ln =~ /\S/;
+    }
+    $err = undef; $proc_fh->close or $err = $!;
+    $rv = $?;
+    $errn = lstat($outdir) ? 0 : 0+$!;
+    if ($errn != ENOENT) {
+      my($b) = flatten_and_tidy_dir($outdir, "$tempdir/parts", $part,
+                                    $item_num);
+      consumed_bytes($b, 'do_7zip');
+    }
+  };
+  if ($@ ne '') {
+    $failure = $@;  chomp($failure);
+    my($errn) = lstat($outdir) ? 0 : 0+$!;  # don't leave it behind
+    if ($errn != ENOENT) {
+      eval { rmdir_recursively($outdir) };
+      if ($@ ne '') { chomp($@); do_log(-1,"do_7zip: removing $outdir: $@") }
+    }
+    die "$failure\n";
+  }
+  chomp($output_tail);
+  if ($rv & 0xff) {
+    die sprintf("%s was terminated: %s\n",
+                $decompressor_name, exit_status_str($rv,$err));
+  } elsif (($rv >> 8) <= 1) {
+    # fine, exit status 1 is a warning
+  } elsif (($rv >> 8) == 2 && $any_encrypted) {
+    # as expected, it had no use for our password
+  } elsif (($rv >> 8) == 2) {
+    # some members could not be extracted: damaged, or packed by a method
+    # which this program does not know. What it did extract gets examined,
+    # and the archive is kept so that a virus scanner sees all of it.
+    do_log(1,sprintf("do_7zip: %s could not extract all of %s (%s), ".
+                     "archive retained: %s", $decompressor_name,
+                     $part->base_name, $part->type_long, $output_tail));
+    $retval = 2;
+  } else {
+    die sprintf("%s failed on %s: %s; %s\n", $decompressor_name,
+                $part->base_name, exit_status_str($rv,$err), $output_tail);
+  }
+  $retval;
 }
 
 sub do_ole($$) {

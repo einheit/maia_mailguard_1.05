@@ -174,6 +174,8 @@ yum install -y arj
 yum install -y cpio
 yum install -y lzop
 yum install -y pax
+# 7-Zip: maiad unpacks 7z, xz, lzma, zst and ISO files with it ($sevenzip)
+yum install -y 7zip || yum install -y p7zip p7zip-plugins || warn "7-Zip not found"
 
 # a handy tool for a quick check
 cp -a ${OS}/extras/check-maia-ports.sh /usr/local/bin/

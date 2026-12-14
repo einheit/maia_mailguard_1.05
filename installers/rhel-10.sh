@@ -178,10 +178,13 @@ mkdir -p /etc/maia
 cp maia.conf maiad.conf /etc/maia/
 cp ${OS}/extras/maiad.service /etc/systemd/system/
 
+# 7-Zip: maiad unpacks 7z, xz, lzma, zst and ISO files with it ($sevenzip)
+yum install -y 7zip || warn "7-Zip not found"
+
 stage "Installing maiad's helper programs"
 # maiad helpers
 #yum install -y arc
-yum install -y arj cabextract cpio lzop pax-utils
+yum install -y arj cabextract cpio lzop
 
 # a handy tool for a quick check
 cp -a ${OS}/extras/check-maia-ports.sh /usr/local/bin/

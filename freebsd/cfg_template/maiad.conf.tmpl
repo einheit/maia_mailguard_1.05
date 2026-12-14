@@ -242,6 +242,11 @@ $path = '/usr/local/sbin:/usr/local/bin:/usr/sbin:/sbin:/usr/bin:/bin';
 #   * Multiple options can be supplied, tried in order,
 #       e.g. ['arj', 'unarj']
 #   * Comment out or delete tools which are not available
+#   * tar, cpio and rpm archives are unpacked with $pax only. $cpio is no
+#       longer used for unpacking: cpio can be made to write outside of
+#       the directory it unpacks into (CVE-2015-1197). Without pax, tar
+#       archives are read with Archive::Tar, and cpio and rpm archives
+#       are passed to the virus scanner packed.
 
 $file        = '/usr/bin/file';   # file(1) utility; use recent versions
 $gzip        = 'gzip';
@@ -261,6 +266,16 @@ $ar          = 'ar';
 $dspam       = 'dspam';
 $pax         = 'pax';
 $ripole      = 'ripole';
+
+# 7-Zip ($sevenzip)
+#   * The only unpacker for 7z, xz, lzma, zst and ISO files
+#   * Tried first on ZIP and LHA archives
+#   * Steps in for bzip2, compress, cab, arj, cpio, deb, rar and rpm files
+#       when the tool listed for them above is not installed
+#   * 7zz and 7z read all of these types, 7za and 7zr only some of them
+#   * Comment out to do without 7-Zip
+
+$sevenzip    = ['7zz', '7z', '7za', '7zr'];
 
 
 # Maximum archive nesting level ($MAXLEVELS)

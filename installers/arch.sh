@@ -159,6 +159,8 @@ cp maia.conf maiad.conf /etc/maia/
 stage "Installing maiad's helper programs"
 # maiad helpers
 pacman -S  --noconfirm arj unarj cabextract lzop pax lhasa rpmextract unrar
+# 7-Zip: maiad unpacks 7z, xz, lzma, zst and ISO files with it ($sevenzip)
+pacman -S  --noconfirm 7zip || warn "7-Zip not found"
 
 # a handy tool for a quick check
 cp -a ${OS}/extras/check-maia-ports.sh /usr/local/bin/
