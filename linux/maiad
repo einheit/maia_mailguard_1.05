@@ -3112,6 +3112,41 @@ sub maia_encrypt_text($$) {
 }
 
 
+# Returns a string of the given length, made of characters picked at
+# random from the given list (at most 256 entries). The random data comes
+# from the system (/dev/urandom), and every character of the list is
+# equally likely. Dies if the random source can not be used: the caller
+# must not go on with a guessable value. (not exported)
+sub maia_random_string($@) {
+    my($length, @chars) = @_;
+    my($source) = '/dev/urandom';
+    my($n) = scalar(@chars);
+    $n >= 1 && $n <= 256
+        or die "Maia: [random_string] bad character list size $n\n";
+    my($limit) = 256 - (256 % $n);  # bytes at or above this are skipped
+    my($result) = '';
+    local(*RANDOMSOURCE);
+    open(RANDOMSOURCE, '<', $source)
+        or die "Maia: [random_string] Can't open $source: $!\n";
+    binmode(RANDOMSOURCE);
+    while (length($result) < $length) {
+        my($buf);
+        my($want) = 2 * ($length - length($result));
+        my($got) = sysread(RANDOMSOURCE, $buf, $want);
+        defined $got && $got > 0
+            or die "Maia: [random_string] Can't read from $source: " .
+                   (defined $got ? 'end of file' : $!) . "\n";
+        for my $byte (unpack('C*', $buf)) {
+            next if $byte >= $limit;
+            $result .= $chars[$byte % $n];
+            last if length($result) >= $length;
+        }
+    }
+    close(RANDOMSOURCE);
+    return untaint($result);
+}
+
+
 # Returns a randomly-generated 8-character alphanumeric
 # password and its 32-byte MD5 hash. (not exported)
 sub maia_generate_random_password() {
@@ -3119,7 +3154,7 @@ sub maia_generate_random_password() {
     my($md5) = Digest::MD5->new;
 
     @chars = ("A".."Z", "a".."z", 0..9);
-    $password = join("", @chars[ map { rand @chars } (1..8) ]);
+    $password = maia_random_string(8, @chars);
     $md5->add($password);
     $digest = validate($md5->hexdigest, '^([0-9a-f]{32})$');
 
@@ -3250,6 +3285,41 @@ sub maia_filter_pattern($) {
 }
 
 
+# Tells whether a string matches a pattern which may contain DOS-style
+# wildcards: '*' stands for any run of characters (also none), '?' for
+# exactly one character, anything else for itself. The whole string has
+# to match and letter case is ignored, as with the regexp built by
+# maia_filter_pattern(), which this replaces for the white/blacklist
+# lookup. The time needed is bounded by the product of the two lengths,
+# whatever the pattern looks like. (not exported)
+sub maia_wildcard_match($$) {
+    my ($pattern, $str) = @_;
+    $str = '' if !defined $str;
+    my @p = split(//, lc($pattern));
+    for my $candidate ($str, ($str =~ /\n\z/ ? substr($str, 0, -1) : ())) {
+        my @s = split(//, lc($candidate));
+        my ($pi, $si, $star, $mark) = (0, 0, -1, 0);
+        while ($si < @s) {
+            if ($pi < @p && $p[$pi] eq '*') {
+                $star = $pi++;  # remember the wildcard, try it as empty
+                $mark = $si;
+            } elsif ($pi < @p && ($p[$pi] eq '?' || $p[$pi] eq $s[$si])) {
+                $pi++; $si++;
+            } elsif ($star >= 0) {
+                $pi = $star + 1;  # let the last wildcard take one more
+                $si = ++$mark;
+            } else {
+                last;
+            }
+        }
+        next if $si < @s;
+        $pi++ while $pi < @p && $p[$pi] eq '*';
+        return 1 if $pi == @p;
+    }
+    return 0;
+}
+
+
 # Looks up a sender's address against a specific recipient's
 # whitelist and blacklist patterns.  Patterns are pseudo-regexps 
 # that may contain DOS-style wildcards (*,?).
@@ -3290,9 +3360,8 @@ sub maia_wblist_lookup($$$$) {
         if ($at_domain) {
 	       $pattern = '*' . $at_domain; # for backward compatibility
         }
-        my $regexp = maia_filter_pattern($pattern);
-        do_log(5, sprintf("Maia: [wblist_lookup] Testing regexp '\/\^%s\$\/'", $regexp), 1);
-        if (validate($sender, "^$regexp\$", 'si') || validate($from, "^$regexp\$", 'si')) {
+        do_log(5, sprintf("Maia: [wblist_lookup] Testing pattern '%s'", $pattern), 1);
+        if (maia_wildcard_match($pattern, $sender) || maia_wildcard_match($pattern, $from)) {
             $wb = $result;
             $mkey = $pattern;
         }
@@ -3868,14 +3937,9 @@ sub maia_token_generate(){
 
   $uuid =~ s/0x(.*)/$1/;  
 
-  my (@passset,$rnd_passwd,$randum_num);  
-  my ($randum_num);  
-  @passset = ('A'..'Z','0'..'9');  
-  $rnd_passwd = "";  
-  for (my $i = 0; $i<32;$i++){  
-    $randum_num = int(rand($#passset+1));  
-    $rnd_passwd .= @passset[$randum_num];  
-  }  
+  my (@passset,$rnd_passwd);
+  @passset = ('A'..'Z','0'..'9');
+  $rnd_passwd = maia_random_string(32, @passset);
 
   return untaint($uuid . $rnd_passwd );  
 }  
@@ -4016,6 +4080,10 @@ sub maia_store_mail($$$$$@) {
     my $document_charset = "";
     my($header, $mail_id, $recipient, $user_id);
     my($received_date) = strftime("%Y-%m-%d %H:%M:%S",localtime);
+
+    # Tokens are needed further down. Make sure the random source works
+    # before anything is stored, so that a failure leaves no partial record.
+    maia_random_string(1, 'A'..'Z');
 
     if (!$oversized) {
        my($fh) = $msginfo->mail_text;
@@ -5652,13 +5720,14 @@ BEGIN {
 
 use Errno qw(ENOENT EACCES);
 use POSIX qw(strftime);
-use IO::File ();
+use IO::File qw(O_RDONLY O_WRONLY O_RDWR O_APPEND O_CREAT O_EXCL);
 use IO::Wrap;
 
 BEGIN {
   import Amavis::Conf qw(:platform $gzip $bzip2 c cr ca);
   import Amavis::Lock;
-  import Amavis::Util qw(ll do_log am_id exit_status_str run_command_consumer);
+  import Amavis::Util qw(untaint ll do_log am_id exit_status_str
+                      run_command_consumer);
   import Amavis::Timing qw(section_time);
   import Amavis::rfc2821_2822_Tools;
   import Amavis::Out::EditHeader;
@@ -5742,22 +5811,33 @@ sub mail_to_local_mailbox(@) {
       local $SIG{PIPE} = 'IGNORE';  # write to broken pipe would throw a signal
       eval {                        # try to open the mailbox file for writing
         if (!$ux) {                 # new file, traditional amavis, or maildir
-          if ($errn == ENOENT) {    # good, no file, as expected
-          } elsif (!$errn && -e _)
-            { die "File $mbxname already exists, refuse to overwrite" }
+          if ($errn == ENOENT) {
+            # good, no file, as expected
+          } elsif ($errn != 0) {
+            die "File $mbxname not accessible, refuse to write: $!";
+          } elsif (!-f _) {
+            die "File $mbxname is not a regular file, refuse to write";
+          } else {
+            die "File $mbxname already exists, refuse to overwrite";
+          }
           if ($mbxname =~ /\.gz\z/) {
             ($mp,$pid) = run_command_consumer($mbxname,undef,$gzip);
             $pipe = 1;
           } else {
             $mp = IO::File->new;
-            $mp->open($mbxname,'>',0640)
+            # O_WRONLY etc. can become tainted in Perl5.8.9 [perlbug #62502]
+            $mp->open($mbxname, untaint(O_CREAT|O_EXCL|O_WRONLY), 0640)
               or die "Can't create file $mbxname: $!";
           }
         } else {  # append to UNIX-style mailbox
                   # deliver only to non-executable regular files
           if ($errn == ENOENT) {
+            # if two processes try creating the same new UNIX-style mailbox
+            # file at the same time, one will tempfail at this point, with
+            # its mail delivery to be retried later by MTA
             $mp = IO::File->new;
-            $mp->open($mbxname,'>',0640)
+            # O_WRONLY etc. can become tainted in Perl5.8.9 [perlbug #62502]
+            $mp->open($mbxname, untaint(O_CREAT|O_EXCL|O_APPEND|O_WRONLY),0640)
               or die "Can't create file $mbxname: $!";
           } elsif (!$errn && !-f _) {
             die "Mailbox $mbxname is not a regular file, refuse to deliver";
@@ -5871,7 +5951,8 @@ BEGIN {
   @EXPORT = qw(&mail_dispatch);
 }
 
-use IO::File ();
+use IO::File qw(O_RDONLY O_WRONLY O_RDWR O_APPEND O_CREAT O_EXCL);
+use Errno qw(ENOENT);
 use IO::Wrap;
 use Net::Cmd;
 use Net::SMTP 2.24;
@@ -6436,7 +6517,14 @@ sub mail_via_bsmtp(@) {
   }
   my($mp) = IO::File->new;
   eval {
-    $mp->open($bsmtp_file_tmp,'>',0640)
+    my($errn) = lstat($bsmtp_file_tmp) ? 0 : 0+$!;
+    if ($errn == ENOENT) {}   # good, no file, as expected
+    elsif ($errn==0 && (-f _ || -l _))
+      { die "File $bsmtp_file_tmp already exists, refuse to overwrite" }
+    else
+      { die "File $bsmtp_file_tmp exists??? Refuse to overwrite it, $!" }
+    # O_WRONLY etc. can become tainted in Perl5.8.9 [perlbug #62502]
+    $mp->open($bsmtp_file_tmp, untaint(O_CREAT|O_EXCL|O_WRONLY), 0640)
       or die "Can't create BSMTP file $bsmtp_file_tmp: $!";
     binmode($mp, ":bytes") or die "Can't set :bytes, $!"  if $unicode_aware;
     $mp->print("EHLO ", c('localhost_name'), $eol)
@@ -7069,13 +7157,14 @@ BEGIN {
   @EXPORT_OK = qw(&mime_decode);
 }
 use Errno qw(ENOENT EACCES);
+use IO::File qw(O_RDONLY O_WRONLY O_RDWR O_APPEND O_CREAT O_EXCL);
 use MIME::Parser;
 use MIME::Words;
 
 BEGIN {
   import Amavis::Conf qw(:platform c cr ca);
   import Amavis::Timing qw(section_time);
-  import Amavis::Util qw(snmp_count ll do_log);
+  import Amavis::Util qw(untaint snmp_count ll do_log);
   import Amavis::Unpackers::NewFilename qw(consumed_bytes);
 }
 
@@ -7093,7 +7182,7 @@ sub mime_decode_pre_epi($$$$$) {
       $newpart_obj->name_declared($pe_name);
       my($newpart) = $newpart_obj->full_name;
       my($outpart) = IO::File->new;
-      $outpart->open($newpart,'>')
+      $outpart->open($newpart, untaint(O_CREAT|O_EXCL|O_WRONLY), 0640)
         or die "Can't create $pe_name file $newpart: $!";
       binmode($outpart, ":bytes") or die "Can't cancel :utf8 mode: $!"
         if $unicode_aware;
@@ -8010,7 +8099,9 @@ sub child_init_hook {
       section_time('bdb-open');
       do_log(2, Amavis::Timing::report());  # report elapsed times
     }
-    srand(time ^ $$);
+    # give each child process its own random sequence; perl picks the
+    # seed itself (nothing security related relies on rand() any more)
+    srand();
   };
   if ($@ ne '') {
     chomp($@); do_log(-2, "TROUBLE in child_init_hook: $@");
@@ -12165,6 +12256,7 @@ BEGIN {
   @ISA = qw(Exporter);
 }
 use Errno qw(ENOENT EACCES);
+use IO::File qw(O_RDONLY O_WRONLY O_RDWR O_APPEND O_CREAT O_EXCL);
 use MIME::Base64;
 
 BEGIN {
@@ -12230,10 +12322,34 @@ sub DESTROY {
 sub prepare_tempdir($) {
   my($self) = @_;
   if (! defined $self->{tempdir_pers} ) {
-    # invent a name for a temporary directory for this child, and create it
-    my($now_iso8601) = iso8601_timestamp(time,1);  # or: iso8601_utc_timestamp
-    $self->{tempdir_pers} = sprintf("%s/maia-%s-%05d",
-                                    $TEMPBASE, $now_iso8601, $$);
+    # invent a name for a temporary directory for this child, and create it.
+    # The name ends in a random part, so that it is never the name of a
+    # directory which was left behind with its contents kept as evidence.
+    #
+    # The directory is made with mkdir alone, without a chmod afterwards (as
+    # File::Temp would do): where $TEMPBASE has the set-group-ID bit, so that
+    # a virus scanner running in another group can get at the files, mkdir
+    # hands that bit and the group on to the new directory, and from there
+    # to the directories below it. A chmod would take the bit away again.
+    my($dirbase) = sprintf("%s/maia-%s-%05d-", $TEMPBASE,
+                           iso8601_timestamp(time,1), $$);
+    my(@chars) = ('a'..'z', 'A'..'Z', '0'..'9');
+    my($newdir);
+    for my $attempt (1..20) {
+      my($candidate) = $dirbase . join('', map { $chars[rand @chars] } 1..8);
+      if (mkdir($candidate,0750)) { $newdir = $candidate; last }
+      $!{EEXIST} or die "Can't create directory $candidate: $!";
+    }
+    defined $newdir
+      or die "Can't create a temporary directory ${dirbase}XXXXXXXX, ".
+             "all names tried are taken";
+    do_log(4,"prepare_tempdir: created directory $newdir");
+    my(@st) = lstat($newdir);
+    @st or die "Failed to access directory $newdir: $!";
+    $self->{tempdir_pers} = $newdir;
+    ($self->{tempdir_dev},$self->{tempdir_ino}) = @st;
+    $self->{tempdir_empty} = 1;
+    section_time('mkdir tempdir');
   }
   my($dname) = $self->{tempdir_pers};
   my(@stat_list) = lstat($dname); my($errn) = @stat_list ? 0 : 0+$!;
@@ -12256,19 +12372,36 @@ sub prepare_tempdir($) {
   my($fname) = $dname . '/email.txt';
   @stat_list = lstat($fname); $errn = @stat_list ? 0 : 0+$!;
   if (!$errn && ! -f _) {  # exists, but is not a regular file !?
+    $self->{fh_pers} = undef;
     die "prepare_tempdir: $fname is not a regular file!!!";
-  } elsif ($self->{fh_pers} && !$errn && -f _) {
+  } elsif ($self->{fh_pers} && $errn == ENOENT) {
+    # the file we hold open is gone from the directory
+    do_log(1,"prepare_tempdir: $fname is missing, won't re-use its handle");
+    $self->{fh_pers} = undef;
+  } elsif ($self->{fh_pers} && !$errn) {
     my($dev,$ino) = @stat_list;
-    if ($dev != $self->{file_dev} || $ino != $self->{file_ino}) {
-      do_log(-1,"prepare_tempdir: $fname is no longer the same file!!!");
-      ($self->{file_dev}, $self->{file_ino}) = @stat_list;
+    # inode numbers too large for a native integer come as strings of
+    # digits (perl 5.28): compare them as strings
+    if ($dev != $self->{file_dev} || $ino ne $self->{file_ino}) {
+      # may happen if some user code has replaced the file
+      $self->{fh_pers} = undef;
+      do_log(1,"prepare_tempdir: $fname is no longer the same file, ".
+               "won't re-use it, deleting");
+      unlink($fname) or die "Can't remove file $fname: $!";
     }
+  }
+  if ($self->{fh_pers}) {  # rewind and truncate existing file
     $self->{fh_pers}->seek(0,0) or die "Can't rewind mail file: $!";
     $self->{fh_pers}->truncate(0) or die "Can't truncate mail file: $!";
   } else {
     do_log(4,"prepare_tempdir: creating file $fname");
-    $self->{fh_pers} = IO::File->new($fname,'+>',0640)
+    my($newfh) = IO::File->new;
+    # The file is not supposed to be there. If it is, this fails instead of
+    # writing over it: it can be what a previous task left behind when it
+    # stumbled on an error and its evidence was kept.
+    $newfh->open($fname, O_CREAT|O_EXCL|O_RDWR, 0640)
       or die "Can't create file $fname: $!";
+    $self->{fh_pers} = $newfh;
     ($self->{file_dev}, $self->{file_ino}) = lstat($fname);
     section_time('create email.txt');
   }
@@ -13977,6 +14110,7 @@ BEGIN {
   @EXPORT = ();
   @EXPORT_OK = qw(&init &decompose_part &determine_file_types);
 }
+use IO::File qw(O_RDONLY O_WRONLY O_RDWR O_APPEND O_CREAT O_EXCL);
 use Errno qw(ENOENT EACCES);
 use File::Basename qw(basename);
 use Convert::TNEF;
@@ -14441,7 +14575,8 @@ sub do_unzip($$) {
                                    $part->base_name, $err_nm[$sts], $sts);
       my($newpart) = $newpart_obj->full_name;
       my($outpart) = IO::File->new;
-      $outpart->open($newpart,'>') or die "Can't create file $newpart: $!";
+      $outpart->open($newpart, untaint(O_CREAT|O_EXCL|O_WRONLY), 0640)
+        or die "Can't create file $newpart: $!";
       binmode($outpart) or die "Can't set file $newpart to binmode: $!";
       my($size) = 0;
       while ($sts == AZ_OK) {
@@ -14544,7 +14679,8 @@ sub do_gunzip($$) {
   $newpart_obj->mime_placement($part->mime_placement."/1");
   my($newpart) = $newpart_obj->full_name;
   my($outpart) = IO::File->new;
-  $outpart->open($newpart,'>') or die "Can't create file $newpart: $!";
+  $outpart->open($newpart, untaint(O_CREAT|O_EXCL|O_WRONLY), 0640)
+    or die "Can't create file $newpart: $!";
   binmode($outpart) or die "Can't set file $newpart to binmode: $!";
   my($buffer); my($size) = 0;
   while ($gz->gzread($buffer) > 0) {
@@ -14598,7 +14734,8 @@ sub do_tar($$) {
     $item_num++; $newpart_obj->mime_placement("$parent_placement/$item_num");
     my($newpart) = $newpart_obj->full_name;
     my($outpart) = IO::File->new;
-    $outpart->open($newpart,'>') or die "Can't create file $newpart: $!";
+    $outpart->open($newpart, untaint(O_CREAT|O_EXCL|O_WRONLY), 0640)
+      or die "Can't create file $newpart: $!";
     binmode($outpart) or die "Can't set file $newpart to binmode: $!";
     $outpart->print($data) or die "Can't write to $newpart: $!";
     $newpart_obj->size(length($data));
@@ -14939,7 +15076,8 @@ sub do_tnef($$) {
       consumed_bytes($a->size, 'do_tnef');
       my($newpart) = $newpart_obj->full_name;
       my($outpart) = IO::File->new;
-      $outpart->open($newpart,'>') or die "Can't create file $newpart: $!";
+      $outpart->open($newpart, untaint(O_CREAT|O_EXCL|O_WRONLY), 0640)
+        or die "Can't create file $newpart: $!";
       binmode($outpart) or die "Can't set file $newpart to binmode: $!";
       if (defined(my $file = $dh->path)) {
         copy($file, $outpart);
@@ -15164,7 +15302,8 @@ sub do_executable($$) {
 sub run_command_copy($$) {
   my($outfile, $ifh) = @_;
   my($ofh) = IO::File->new;
-  $ofh->open($outfile,'>') or die "Can't create file $outfile: $!";
+  $ofh->open($outfile, untaint(O_CREAT|O_EXCL|O_WRONLY), 0640)
+    or die "Can't create file $outfile: $!";
   binmode($ofh) or die "Can't set file $outfile to binmode: $!";
   binmode($ifh) or die "Can't set binmode on pipe: $!";
   my($len, $buf, $offset, $written);
