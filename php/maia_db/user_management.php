@@ -363,13 +363,54 @@ function transfer_stats_to_user($old_owner_id, $new_owner_id)
 }
 
     /*
+     * drop_rows_new_owner_has(): Before one user's rows in a table are
+     *                            handed to another, deletes those the other
+     *                            user already has a row for: the same
+     *                            message, the same sender on the
+     *                            allow/block list, the same domain. The
+     *                            table's primary key allows only one each,
+     *                            so handing them over as well would fail
+     *                            halfway through the merge. The new owner's
+     *                            row is the one kept.
+     */
+function drop_rows_new_owner_has($table, $owner_column, $key_column, $old_owner_id, $new_owner_id)
+{
+    global $dbh;
+
+    $sth = $dbh->prepare("SELECT " . $key_column . " FROM " . $table . " WHERE " . $owner_column . " = ?");
+    $sth->execute(array($new_owner_id));
+    $has = array();
+    while (($key = $sth->fetchColumn()) !== false) {
+        $has[(string) $key] = true;
+    }
+    $sth->closeCursor();
+    if (!$has) {
+        return;
+    }
+    $sth->execute(array($old_owner_id));
+    $shared = array();
+    while (($key = $sth->fetchColumn()) !== false) {
+        if (isset($has[(string) $key])) {
+            $shared[] = $key;
+        }
+    }
+    $sth->closeCursor();
+    $del = $dbh->prepare("DELETE FROM " . $table . " WHERE " . $owner_column . " = ? AND " . $key_column . " = ?");
+    foreach ($shared as $key) {
+        $del->execute(array($old_owner_id, $key));
+    }
+}
+
+
+    /*
      * transfer_domain_admin_to_user(): Transfer domain administration
      *                                  privileges from one user to another.
      */
 function transfer_domain_admin_to_user($old_owner_id, $new_owner_id)
 {
     global $dbh;
-    
+
+    drop_rows_new_owner_has("maia_domain_admins", "admin_id", "domain_id", $old_owner_id, $new_owner_id);
     $sth = $dbh->prepare("UPDATE maia_domain_admins SET admin_id = ? WHERE admin_id = ?");
     $sth->execute(array($new_owner_id, $old_owner_id));
 
@@ -384,6 +425,7 @@ function transfer_wblist_to_user($old_owner_id, $new_owner_id)
 {
     global $dbh;
 
+    drop_rows_new_owner_has("wblist", "rid", "sid", $old_owner_id, $new_owner_id);
     $sth = $dbh->prepare("UPDATE wblist SET rid = ? WHERE rid = ?");
     $sth->execute(array($new_owner_id, $old_owner_id));
 
@@ -398,6 +440,7 @@ function transfer_mail_to_user($old_owner_id, $new_owner_id)
 {
     global $dbh;
 
+    drop_rows_new_owner_has("maia_mail_recipients", "recipient_id", "mail_id", $old_owner_id, $new_owner_id);
     $sth = $dbh->prepare("UPDATE maia_mail_recipients SET recipient_id = ? WHERE recipient_id = ?");
     $sth->execute(array($new_owner_id, $old_owner_id));
 }

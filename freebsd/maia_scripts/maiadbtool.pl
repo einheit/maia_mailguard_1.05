@@ -123,6 +123,7 @@ sub valid_domain($);
 sub reset_password($$$$$);
 sub convert_address_to_user_id($$$$);
 sub link_address_from_ldif($$$$$$$$$$$);
+sub move_account_rows($$$$$$$$);
 sub import_wblist_csv($$$$);
 sub export_wblist_csv($$$$);
 sub db_layout($$);
@@ -1599,7 +1600,7 @@ sub link_address($$$$$$$$$$) {
 
     $query = "SELECT maia_user_id FROM users WHERE email=?";
     $sth = $dbh->prepare($query) 
-        or fatal(sprintf("Couldn't prepare query: %s", $dbb->errstr));
+        or fatal(sprintf("Couldn't prepare query: %s", $dbh->errstr));
     $sth->execute($address)  
         or fatal(sprintf("Couldn't execute query: %s", $dbh->errstr));
     if (!(( $address_maia_users_id ) = $sth->fetchrow())) {
@@ -1609,11 +1610,10 @@ sub link_address($$$$$$$$$$) {
     # check that address is not already linked to this account
     $query = "SELECT maia_user_id FROM users WHERE id=?";
     $sth = $dbh->prepare($query)
-        or fatal(sprintf("Couldn't prepare query: %s", $dbb->errstr));
+        or fatal(sprintf("Couldn't prepare query: %s", $dbh->errstr));
     $sth->execute($address_users_id)
         or fatal(sprintf("Couldn't execute query: %s", $dbh->errstr));
-    my $existing_maia_user_id;
-    $existing_maia_users_id  = $sth->fetchrow();
+    my $existing_maia_users_id = $sth->fetchrow();
     if ($existing_maia_users_id == $account_maia_users_id) {
         output("$address is already linked to $account") if (!$quiet);
         return true;
@@ -1622,19 +1622,39 @@ sub link_address($$$$$$$$$$) {
     # check to see if this is already a linked address
     # assume that primary_email_id will be the same as users.id where email =  $account
     $query = "SELECT primary_email_id FROM maia_users WHERE id=?";
-    $sth = $dbh->prepare($query);
-    $sth->execute($existing_maia_users_id);
-    $existing_primary_email_id = $sth->fetchrow();
+    $sth = $dbh->prepare($query)
+        or fatal(sprintf("Couldn't prepare query: %s", $dbh->errstr));
+    $sth->execute($existing_maia_users_id)
+        or fatal(sprintf("Couldn't execute query: %s", $dbh->errstr));
+    my $existing_primary_email_id = $sth->fetchrow();
     if ($existing_primary_email_id != $address_users_id) {
         $query = "SELECT email FROM users WHERE id=?";
         $sth = $dbh->prepare($query)
-            or fatal(sprintf("Couldn't prepare query: %s", $dbb->errstr));
+            or fatal(sprintf("Couldn't prepare query: %s", $dbh->errstr));
         $sth->execute($existing_primary_email_id)
             or fatal(sprintf("Couldn't execute query: %s", $dbh->errstr));
         my $linked_account = $sth->fetchrow();
         
         #this will be very easy in Maia 1.1, as recipient_id will match users.id instead of maia_users.id
         fatal("$address is already linked to $linked_account, relinking addressess is not (yet) supported");
+    }
+
+    # The address's old account is merged into the account and then deleted,
+    # so it must own nothing else: other addresses of its own would be left
+    # pointing at an account that no longer exists.
+    $query = "SELECT email FROM users WHERE maia_user_id = ? AND id <> ? ORDER BY email";
+    $sth = $dbh->prepare($query)
+        or fatal(sprintf("Couldn't prepare query: %s", $dbh->errstr));
+    $sth->execute($address_maia_users_id, $address_users_id)
+        or fatal(sprintf("Couldn't execute query: %s", $dbh->errstr));
+    my @others = ();
+    while (my ($other) = $sth->fetchrow_array()) {
+        push(@others, $other);
+    }
+    $sth->finish;
+    if (@others) {
+        fatal(sprintf("The account of '%s' owns other addresses too (%s): link or delete those first, aborting.",
+                      $address, join(", ", @others)));
     }
 
     # update users to link address to account
@@ -1644,18 +1664,67 @@ sub link_address($$$$$$$$$$) {
     $sth->execute($account_maia_users_id, $address_users_id)  
         or fatal(sprintf("Couldn't execute query: %s", $dbh->errstr));
 
-    # move all linked mail from maia_mail_recipients
-    $query = "UPDATE maia_mail_recipients SET recipient_id=? WHERE recipient_id=?";
-    $sth = $dbh->prepare($query)
-        or fatah(sprintf("Couldn' prepare query: %s", $dhb->errstr));
-    $sth->execute($account_maia_users_id, $address_users_id)
-        or fatal(sprintf("Couldn't execute query: %s", $dbh->errstr));
+    # Hand the old account's mail, allow/block list and domain administration
+    # to the account, by account id (maia_users.id): recipient_id, wblist.rid
+    # and maia_domain_admins.admin_id all hold one.
+    move_account_rows($dbh, "maia_mail_recipients", "recipient_id", "mail_id",
+                      $address_maia_users_id, $account_maia_users_id, $debug, $quiet);
+    move_account_rows($dbh, "wblist", "rid", "sid",
+                      $address_maia_users_id, $account_maia_users_id, $debug, $quiet);
+    move_account_rows($dbh, "maia_domain_admins", "admin_id", "domain_id",
+                      $address_maia_users_id, $account_maia_users_id, $debug, $quiet);
+
+    # The old account's statistics go with it, as when an account is deleted.
+    foreach my $table ("maia_stats", "maia_stats_history") {
+        $query = "DELETE FROM $table WHERE user_id = ?";
+        $sth = $dbh->prepare($query)
+            or fatal(sprintf("Couldn't prepare query: %s", $dbh->errstr));
+        $sth->execute($address_maia_users_id)
+            or fatal(sprintf("Couldn't execute query: %s", $dbh->errstr));
+    }
 
     # now remove orphan in maia_users
     $query = "DELETE FROM maia_users WHERE id=?";
     $sth = $dbh->prepare($query)       
         or fatal(sprintf("Couldn't prepare query: %s", $dbh->errstr));
     $sth->execute($address_maia_users_id)  
+        or fatal(sprintf("Couldn't execute query: %s", $dbh->errstr));
+}
+
+
+# Hand one account's rows in a table to another account. Rows the other
+# account already has (the same message, the same sender on the allow/block
+# list, the same domain) are deleted first: the table's primary key allows
+# only one each, and the other account's row is the one kept.
+sub move_account_rows($$$$$$$$) {
+    my($dbh, $table, $owner_column, $key_column, $old_id, $new_id, $debug, $quiet) = @_;
+    my($sth, $query);
+
+    $query = "SELECT $key_column FROM $table WHERE $owner_column = ?";
+    my $has = $dbh->selectcol_arrayref($query, undef, $new_id)
+        or fatal(sprintf("Couldn't execute query: %s", $dbh->errstr));
+    if (@$has) {
+        my %has = map { $_ => 1 } @$has;
+        my $old = $dbh->selectcol_arrayref($query, undef, $old_id)
+            or fatal(sprintf("Couldn't execute query: %s", $dbh->errstr));
+        my @shared = grep { $has{$_} } @$old;
+        if (@shared) {
+            output(sprintf("%d row%s in %s already held by the account, not moved",
+                           scalar(@shared), (@shared == 1 ? "" : "s"), $table)) if ($debug);
+            $query = "DELETE FROM $table WHERE $owner_column = ? AND $key_column = ?";
+            $sth = $dbh->prepare($query)
+                or fatal(sprintf("Couldn't prepare query: %s", $dbh->errstr));
+            foreach my $key (@shared) {
+                $sth->execute($old_id, $key)
+                    or fatal(sprintf("Couldn't execute query: %s", $dbh->errstr));
+            }
+        }
+    }
+
+    $query = "UPDATE $table SET $owner_column = ? WHERE $owner_column = ?";
+    $sth = $dbh->prepare($query)
+        or fatal(sprintf("Couldn't prepare query: %s", $dbh->errstr));
+    $sth->execute($new_id, $old_id)
         or fatal(sprintf("Couldn't execute query: %s", $dbh->errstr));
 }
 
