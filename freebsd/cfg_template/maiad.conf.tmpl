@@ -209,19 +209,17 @@ $LOGFILE = "/var/log/maia/maiad.log";
 # BerkeleyDB/libdb ($enable_db)
 #   * Set to 1 to enable the use of BerkeleyDB features, 0 to disable
 #   * If enabled, stores data for optional SNMP agents and nanny utility
-#   * Required for the optional Message-ID cache feature
 
 $enable_db = 0;
 
 
-# Message-ID cache ($enable_global_cache)
-#   * Set to 1 to enable the Message-ID cache feature, 0 to disable
-#   * Uses BerkeleyDB/libdb to store a temporary cache of Message-ID
-#       headers, to avoid unnecessary scanning of duplicate messages.
-#   * Mainly useful for sites hosting mailing lists
-#   * Only used when $enable_db = 1
+# Result cache ($enable_global_cache)
+#   * No longer used: maiad checks every message on its own and does
+#       not reuse the results of earlier checks.
+#   * The setting is still accepted, so existing configuration files
+#       keep working, but it has no effect.  $enable_db works without it.
 
-$enable_global_cache = 1;
+$enable_global_cache = 0;
 
 
 ###########################################################################

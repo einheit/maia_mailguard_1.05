@@ -93,12 +93,10 @@
 #  Amavis::Unpackers::Validity
 #  Amavis::Unpackers::MIME
 #  Amavis::Notify
-#  Amavis::Cache
 #  Amavis
 #optionally compiled-in packages: ---------------------------------------------
 #  Amavis::DB::SNMP
 #  Amavis::DB
-#  Amavis::Cache
 #  Amavis::Lookup::SQLfield
 #  Amavis::Lookup::SQL
 #  Amavis::Lookup::LDAP
@@ -447,24 +445,21 @@ $allow_preserving_evidence = 0;
 # it makes no difference as file truncation will not be used.
 $can_truncate = 1;
 
-# expiration time of cached results: time to live in seconds
-# (how long the result of a virus/spam test remains valid)
-$virus_check_negative_ttl=  3*60; # time to remember that mail was not infected
-$virus_check_positive_ttl= 30*60; # time to remember that mail was infected
-$spam_check_negative_ttl = 30*60; # time to remember that mail was not spam
-$spam_check_positive_ttl = 30*60; # time to remember that mail was spam
-#
-# NOTE:
-#   Cache size will be determined by the largest of the $*_ttl values.
-#   Depending on the mail rate, the cache database may grow quite large.
-#   Reasonable compromise for the max value is 15 minutes to 2 hours.
+# Results of earlier checks are not reused: every message is checked on its
+# own. These settings of the former result cache have no effect; they remain
+# as names so that a maiad.conf which sets them still loads.
+$virus_check_negative_ttl=  3*60;
+$virus_check_positive_ttl= 30*60;
+$spam_check_negative_ttl = 30*60;
+$spam_check_positive_ttl = 30*60;
 
 # Customizable notification messages, logging
 
 $SYSLOG_LEVEL = 'mail.debug';
 
 $enable_db = 0;           # load optional modules Amavis::DB & Amavis::DB::SNMP
-$enable_global_cache = 0; # enable use of bdb-based Amavis::Cache
+$enable_global_cache = 0; # no effect: there is no result cache any more;
+                          # still accepted so that existing configs load
 
 # Where to find SQL server(s) and database to support SQL lookups?
 # A list of triples: (dsn,user,passw). Specify more than one
@@ -7670,73 +7665,6 @@ sub defanged_mime_entity($$$) {
 1;
 
 #
-package Amavis::Cache;
-# offer an 'IPC::Cache'-compatible simple interface
-# to a local (per-process) memory-based cache;
-use strict;
-use re 'taint';
-
-BEGIN {
-  import Amavis::Util qw(ll do_log);
-}
-BEGIN {
-  use Exporter ();
-  use vars qw(@ISA @EXPORT @EXPORT_OK %EXPORT_TAGS $VERSION);
-  $VERSION = '2.0341';
-  @ISA = qw(Exporter);
-}
-
-# simple local memory-based cache
-sub new {  # called by each child process
-  my($class) = @_;
-  do_log(5,"BerkeleyDB not available, using memory-based local cache");
-  bless {}, $class;
-}
-sub get { my($self,$key) = @_; thaw($self->{$key}) }
-sub set { my($self,$key,$obj) = @_; $self->{$key} = freeze($obj) }
-
-# protect % and ~, as well as NUL and \200 for good measure
-sub encode($) {
-  my($str) = @_; $str =~ s/[%~\000\200]/sprintf("%%%02X",ord($&))/egs; $str;
-}
-
-# simple Storable::freeze lookalike
-sub freeze($);  # prototype
-sub freeze($) {
-  my($obj) = @_; my($ty) = ref($obj);
-  if (!defined($obj))     { 'U' }
-  elsif (!$ty)            { join('~', '',  encode($obj))  }  # string
-  elsif ($ty eq 'SCALAR') { join('~', 'S', encode(freeze($$obj))) }
-  elsif ($ty eq 'REF')    { join('~', 'R', encode(freeze($$obj))) }
-  elsif ($ty eq 'ARRAY')  { join('~', 'A', map {encode(freeze($_))} @$obj) }
-  elsif ($ty eq 'HASH') {
-    join('~','H',map {(encode($_),encode(freeze($obj->{$_})))} sort keys %$obj)
-  } else { die "Can't freeze object type $ty" }
-}
-
-# simple Storable::thaw lookalike
-sub thaw($);  # prototype
-sub thaw($) {
-  my($str) = @_;
-  return undef  if !defined $str;
-  local ($1);
-  my($ty,@val) = split(/~/,$str,-1);
-  for (@val) { s/%([0-9a-fA-F]{2})/pack("C",hex($1))/eg }
-  if    ($ty eq 'U') { undef }
-  elsif ($ty eq '')  { $val[0] }
-  elsif ($ty eq 'S') { my($obj)=thaw($val[0]); \$obj }
-  elsif ($ty eq 'R') { my($obj)=thaw($val[0]); \$obj }
-  elsif ($ty eq 'A') { [map {thaw($_)} @val] }
-  elsif ($ty eq 'H') {
-    my($hr) = {};
-    while (@val) { my($k) = shift @val; $hr->{$k} = thaw(shift @val) }
-    $hr;
-  } else { die "Can't thaw object type $ty" }
-}
-
-1;
-
-#
 package Amavis;
 require 5.005;  # need qr operator and \z in regexps
 use strict;
@@ -7800,7 +7728,7 @@ use vars qw(@ISA);
 delete @ENV{'IFS', 'CDPATH', 'ENV', 'BASH_ENV'};
 
 use vars qw(
-  $extra_code_db $extra_code_cache
+  $extra_code_db
   $extra_code_sql $extra_code_ldap
   $extra_code_in_amcl $extra_code_in_smtp
   $extra_code_antivirus $extra_code_antispam $extra_code_unpackers);
@@ -7809,7 +7737,7 @@ use vars qw(%modules_basic);
 use vars qw($spam_level $spam_status $spam_report $autolearn_status);
 use vars qw($user_id_sql $wb_listed_sql $implicit_maps_inserted);
 use vars qw($db_env $snmp_db);
-use vars qw($body_digest $body_digest_cache);
+use vars qw($body_digest);
 use vars qw(%builtins);    # customizable notification messages
 use vars qw($child_invocation_count $child_task_count);
 # $child_invocation_count  # counts child re-use from 1 to max_requests
@@ -7891,7 +7819,6 @@ sub after_chroot_init() {
     $extra_code_in_smtp = undef;
   }
   do_log(0,"Amavis::DB code       ".($extra_code_db     ?'':" NOT")." loaded");
-  do_log(0,"Amavis::Cache code    ".($extra_code_cache  ?'':" NOT")." loaded");
   do_log(0,"Lookup::SQL code      ".($extra_code_sql    ?'':" NOT")." loaded");
   do_log(0,"Lookup::LDAP code     ".($extra_code_ldap   ?'':" NOT")." loaded");
   do_log(0,"AMCL-in protocol code ".($extra_code_in_amcl?'':" NOT")." loaded");
@@ -8111,7 +8038,7 @@ sub pre_loop_hook {
     elsif ($errn)         { die "TEMPBASE directory inaccessible, $!: $name" }
     elsif (!-d _)         { die "TEMPBASE is not a directory: $name" }
     elsif (!-w _)         { die "TEMPBASE directory is not writable: $name" }
-    if ($enable_global_cache && $extra_code_db) {
+    if ($extra_code_db) {  # i.e. $enable_db is on
       my($name) = $db_home;
       $name = "$daemon_chroot_dir $name"  if $daemon_chroot_dir ne '';
       $errn = stat($db_home) ? 0 : 0+$!;
@@ -8162,15 +8089,13 @@ sub child_init_hook {
   local $SIG{CHLD} = 'DEFAULT';
   $0 = 'maiad (virgin child)';
   eval {
-    $db_env = $snmp_db = $body_digest_cache = undef;  # just in case
+    $db_env = $snmp_db = undef;  # just in case
     Amavis::Timing::init(); snmp_counters_init();
     if ($extra_code_db) {
       $db_env = Amavis::DB->new;  # get access to a bdb environment
       $snmp_db = Amavis::DB::SNMP->new($db_env);
       $snmp_db->register_proc('')  if defined $snmp_db;  # process alive & idle
     }
-    # if $db_env is undef the Amavis::Cache::new creates a memory-based cache
-    $body_digest_cache = Amavis::Cache->new($db_env);
     if ($extra_code_db) {  # is it worth reporting the timing?
       section_time('bdb-open');
       do_log(2, Amavis::Timing::report());  # report elapsed times
@@ -8469,7 +8394,6 @@ sub child_finish_hook {
   $sql_wblist = undef;   # calls Amavis::Lookup::SQL::DESTROY
   $sql_policy = undef;   # calls Amavis::Lookup::SQL::DESTROY
   $ldap_policy = undef;  # calls Amavis::Lookup::LDAP::DESTROY
-  $body_digest_cache = undef;  # calls Amavis::Cache::DESTROY
   eval { $snmp_db->register_proc(undef) }  if defined $snmp_db;  # going away
   $snmp_db = undef;      # calls Amavis::DB::SNMP::DESTROY
   $db_env = undef;
@@ -8482,7 +8406,6 @@ sub END {                # runs before exiting the module
   $sql_wblist = undef;   # at end calls Amavis::Lookup::SQL::DESTROY
   $sql_policy = undef;   # at end calls Amavis::Lookup::SQL::DESTROY
   $ldap_policy = undef;  # at end calls Amavis::Lookup::LDAP::DESTROY
-  $body_digest_cache = undef;  # at end calls Amavis::Cache::DESTROY
   eval { $snmp_db->register_proc(undef) }  if defined $snmp_db;  # going away
   $snmp_db = undef;      # at end calls Amavis::DB::SNMP::DESTROY
   $db_env = undef;
@@ -8534,6 +8457,60 @@ sub tcp_lookup_decode($) {
 # one, so it ends up in the virus quarantine instead of being delivered.
 sub UNSCANNABLE_MAILBOMB() { 'Maia.Unscannable.MailBomb' }
 
+# Name under which a message is reported when its MIME structure can be
+# read in more than one way, e.g. a Content-Type with a repeated boundary
+# parameter. Different mail readers may then show different parts than
+# the ones maiad has checked, so the result of the checks can not be
+# relied upon. Such a message is treated like an infected one.
+sub UNSCANNABLE_AMBIGUOUS() { 'Maia.Unscannable.AmbiguousMIME' }
+
+# Returns the names of parameters which occur more than once in the value
+# of a structured MIME header field (Content-Type, Content-Disposition).
+# A parameter given both in plain and in RFC 2231 form counts as repeated.
+sub mime_repeated_params($) {
+  my($str) = @_;
+  my(%seen, %plain, %extended, %dup);
+  $str =~ s/\r?\n(?=[ \t])//g;  # unfold
+  # skip over quoted strings, pick up each ';name='  (no backtracking)
+  while ($str =~ /\G(?> (?: [^;"\\] | \\. | "(?:[^"\\]|\\.)*+" | "[^"]*+\z )*+ )
+                  ;[ \t]* (?: ([^\s=;"]+) [ \t]* = )?/gcsx) {
+    next  if !defined $1;
+    my($name) = lc($1);
+    $dup{$name} = 1  if $seen{$name}++;
+    if ($name =~ /^([^*]+)\*/) { $extended{$1} = 1 } else { $plain{$name} = 1 }
+  }
+  for my $base (keys %extended) { $dup{$base} = 1  if $plain{$base} }
+  sort keys %dup;
+}
+
+# Checks a parsed MIME entity (and all of its parts) for properties which
+# make its structure ambiguous. Returns a short description of the first
+# one found, or undef if there are none. The checks are done here so that
+# they work with any version of MIME-tools; where MIME-tools offers its
+# own check (5.514 or later), that one is consulted as well.
+sub mime_ambiguity($);  # prototype, the sub calls itself
+sub mime_ambiguity($) {
+  my($entity) = @_;
+  return undef  if !defined $entity;
+  my($head) = $entity->head;
+  if (defined $head) {
+    for my $h (qw(Content-Type Content-Transfer-Encoding Content-Disposition)) {
+      my($cnt) = $head->count($h);
+      return "more than one $h header field"  if $cnt > 1;
+      next  if !$cnt || $h eq 'Content-Transfer-Encoding';
+      my(@dup) = mime_repeated_params($head->get($h,0));
+      return "repeated parameter '$dup[0]' in $h"  if @dup;
+    }
+    return "ambiguous header (MIME-tools)"
+      if $head->can('ambiguous_content') && $head->ambiguous_content;
+  }
+  for my $part ($entity->parts) {
+    my($why) = mime_ambiguity($part);
+    return $why  if defined $why;
+  }
+  undef;
+}
+
 # Checks the message stored on a file. File must already
 # be open on file handle $msginfo->mail_text; it need not be positioned
 # properly, check_mail must not close the file handle.
@@ -8581,7 +8558,8 @@ sub check_mail($$$$) {
   my($parts_root) = Amavis::Unpackers::Part->new;
   $msginfo->parts_root($parts_root);
   my($smtp_resp, $exit_code, $preserve_evidence); my($virus_dejavu) = 0;
-  my($banned_filename_checked,$virus_presence_checked,$spam_presence_checked);
+  # set once the scan was done; they decide on the headers added later
+  my($virus_presence_checked,$spam_presence_checked);
   Amavis::Util::forget_subprocesses();
 
   # matching banned rules suggest DSN to be suppressed?
@@ -8661,82 +8639,13 @@ sub check_mail($$$$) {
 
     # FIRST: what kind of e-mail did we get? call content scanners
 
-    # already in cache?
-    $which_section = "cached";
-    snmp_count('CacheAttempts');
-    my($cache_entry); my($now) = time;
-    my($cache_entry_ttl) =
-      max($virus_check_negative_ttl, $virus_check_positive_ttl,
-          $spam_check_negative_ttl,  $spam_check_positive_ttl);
-    my($now_utc_iso8601)     = iso8601_utc_timestamp($now,1);
-    my($expires_utc_iso8601) = iso8601_utc_timestamp($now+$cache_entry_ttl,1);
-    $cache_entry = $body_digest_cache->get($body_digest)
-      if $body_digest_cache && defined $body_digest;
-    if (!defined $cache_entry) {
-      snmp_count('CacheMisses');
-      $cache_entry->{'ctime'} = $now_utc_iso8601;  # create a new cache record
-    } else {
-      snmp_count('CacheHits');
-      $banned_filename_checked = defined $cache_entry->{'FB'} ? 1 : 0;
-      $virus_presence_checked  = defined $cache_entry->{'VN'} ? 1 : 0;
-
-      # spam level and spam report may be influenced by mail header, not only
-      # by mail body, so caching based on body is only a close approximation;
-      # ignore spam cache if body is too small
-      $spam_presence_checked = defined $cache_entry->{'SL'} ? 1 : 0;
-      if ($msginfo->orig_body_size < 200) { $spam_presence_checked = 0 }
-
-      if ($virus_presence_checked && defined $cache_entry->{'Vt'}) {
-        # check for expiration of cached virus test results
-        my($ttl) = !@{$cache_entry->{'VN'}} ? $virus_check_negative_ttl
-                                            : $virus_check_positive_ttl;
-        if ($now > $cache_entry->{'Vt'} + $ttl) {
-          do_log(2,"Cached virus check expired, TTL = $ttl s");
-          $virus_presence_checked  = 0;
-        }
-      }
-      if ($spam_presence_checked && defined $cache_entry->{'St'}) {
-        # check for expiration of cached spam test results
-        # (note: hard-wired spam level 6)
-        my($ttl) = $cache_entry->{'SL'} < 6  ? $spam_check_negative_ttl
-                                             : $spam_check_positive_ttl;
-        if ($now > $cache_entry->{'St'} + $ttl) {
-          do_log(2,"Cached spam check expired, TTL = $ttl s");
-          $spam_presence_checked  = 0;
-        }
-      }
-      if ($virus_presence_checked) {
-        $av_output = $cache_entry->{'VO'};
-        @virusname = @{$cache_entry->{'VN'}};
-        @detecting_scanners = @{$cache_entry->{'VD'}};
-        $virus_dejavu = 1;
-      }
-      if ($banned_filename_checked) {
-        @banned_filename = @{$cache_entry->{'FB'}};
-        $banned_dsn_suppress = $cache_entry->{'FS'};
-      }
-      ($spam_level, $spam_status, $spam_report) = @$cache_entry{'SL','SS','SR'}
-        if $spam_presence_checked;
-      do_log(1,sprintf("cached %s from <%s> (%s,%s,%s)",
-                       $body_digest, $msginfo->sender,
-                       $banned_filename_checked, $virus_presence_checked,
-                       $spam_presence_checked));
-      snmp_count('CacheHitsVirusCheck')   if $virus_presence_checked;
-      snmp_count('CacheHitsVirusMsgs')    if @virusname;
-      snmp_count('CacheHitsSpamCheck')    if $spam_presence_checked;
-      snmp_count('CacheHitsSpamMsgs')     if $spam_level >= 6;  # a hack
-#     snmp_count('CacheHitsBannedCheck')  if $banned_filename_checked;
-#     snmp_count('CacheHitsBannedMsgs')   if @banned_filename;
-      do_log(5,sprintf("cache entry age: %s c=%s a=%s",
-                  (@virusname ? 'V' : $spam_level > 5 ? 'S' : '.'),
-                  $cache_entry->{'ctime'}, $cache_entry->{'atime'} ));
-    }  # if defined $cache_entry
+    # Results of earlier checks are not reused;
+    # every message is checked on its own.
 
     # need to do banned files check?
     my($will_do_banned_checking) = $enable_banned_files_checking && !$oversized;
     if (!$oversized && $enable_banned_files_checking) {
         $will_do_banned_checking =  # banned name checking will be needed?
-           !$banned_filename_checked &&
            (@{ca('banned_filename_maps')} || cr('banned_namepath_re')) &&
            grep {!lookup(0,$_, @{ca('bypass_banned_checks_maps')})} @recips;
     }
@@ -8745,7 +8654,7 @@ sub check_mail($$$$) {
     my($will_do_virus_scanning) = $enable_virus_checking && !$oversized;
     if (!$oversized && $enable_virus_checking) {
         my($will_do_virus_scanning) =   # virus scanning will be needed?
-           !$virus_presence_checked && $extra_code_antivirus &&
+           $extra_code_antivirus &&
            grep {!lookup(0,$_, @{ca('bypass_virus_checks_maps')})} @recips;
     }
 
@@ -8788,14 +8697,10 @@ sub check_mail($$$$) {
        }
        push(@banned_filename, @$banned_part_descr_ref);
     }
-    $cache_entry->{'FB'} = \@banned_filename;
-    $cache_entry->{'FS'} = $banned_dsn_suppress;
 
     # do virus check if necessary
     if (!$oversized && $enable_virus_checking) {
-       if ($virus_presence_checked) {
-         do_log(5, "virus_presence cached, skipping virus_scan");
-       } elsif (!$extra_code_antivirus) {
+       if (!$extra_code_antivirus) {
          do_log(5, "no anti-virus code loaded, skipping virus_scan");
        } elsif (!grep {!lookup(0,$_,@{ca('bypass_virus_checks_maps')})} @recips) {
          do_log(5, "bypassing of virus checks requested");
@@ -8803,7 +8708,6 @@ sub check_mail($$$$) {
          # Decoding limits were exceeded, so the contents can not be scanned
          # reliably. Report the message under a synthetic name so that it
          # is handled like an infected one rather than passed on unscanned.
-         # The result is intentionally not stored in the cache entry.
          do_log(0, "NOTICE: Virus scanning skipped: $hold");
          $will_do_virus_scanning = 0;
          $unscannable = 1;
@@ -8866,9 +8770,18 @@ sub check_mail($$$$) {
          }
          snmp_count('OpsVirusCheck');
          defined($av_ret) or die "All virus scanners failed!";
-         @$cache_entry{'Vt','VO','VN','VD'} =
-           ($now, $av_output, \@virusname, \@detecting_scanners);
          $virus_presence_checked = 1;
+         if (!@virusname) {
+           # nothing found, but can the parts we looked at be trusted?
+           my($why) = mime_ambiguity($msginfo->mime_entity);
+           if (defined $why) {
+             do_log(0, "NOTICE: ambiguous MIME structure: $why");
+             $unscannable = 1;
+             @virusname = (UNSCANNABLE_AMBIGUOUS);
+             @detecting_scanners = ('maiad');
+             $av_output = UNSCANNABLE_AMBIGUOUS . ": $why\n";
+           }
+         }
          if (defined $snmp_db && @virusname) {
            $which_section = "read_counters";
            $virus_dejavu = 1  if !grep {$_==0}  # none with counter zero or undef
@@ -8922,28 +8835,16 @@ sub check_mail($$$$) {
          section_time($which_section);
          if ($all_wbl) {
            do_log(5, "sender white/blacklisted, skipping spam_scan");
-         } elsif ($spam_presence_checked) {
-           do_log(5, "spam_presence cached, skipping spam_scan");
          } else {
            $which_section = "spam_scan";
            ($spam_level, $spam_status, $spam_report, $autolearn_status) =
              Amavis::SpamControl::spam_scan($conn, $msginfo, $av_status);
            prolong_timer($which_section);
            snmp_count('OpsSpamCheck');
-           @$cache_entry{'St','SL','SS','SR'} =
-             ($now, $spam_level, $spam_status, $spam_report);
            $spam_presence_checked = 1;
          }
        }
     }
-
-    # store to cache
-    $cache_entry->{'atime'} = $now_utc_iso8601;   # update accessed timestamp
-    $body_digest_cache->set($body_digest,$cache_entry,
-                            $now_utc_iso8601,$expires_utc_iso8601)
-      if $body_digest_cache && defined $body_digest;
-    $cache_entry = undef;  # discard the object, it is no longer needed
-    section_time('update_cache');
 
     snmp_count("virus.byname.$_")  for @virusname;
 
@@ -10628,7 +10529,7 @@ $Amavis::Conf::notify_spam_admin_templ  = '';  # not used
 $Amavis::Conf::notify_spam_recips_templ = '';  # not used
 do { local($/) = "__DATA__\n";   # set line terminator to this string
   chomp($_ = <Amavis::DATA>)  for (
-    $extra_code_db, $extra_code_cache,
+    $extra_code_db,
     $extra_code_sql, $extra_code_ldap,
     $extra_code_in_amcl, $extra_code_in_smtp,
     $extra_code_antivirus, $extra_code_antispam, $extra_code_unpackers,
@@ -10727,11 +10628,6 @@ if (!$enable_db) { $extra_code_db = undef }
 else {
   eval $extra_code_db or die "Problem in Amavis::DB or Amavis::DB::SNMP code: $@";
   $extra_code_db = 1;         # release memory occupied by the source code
-}
-if (!$enable_global_cache || !$extra_code_db) { $extra_code_cache = undef }
-else {
-  eval $extra_code_cache or die "Problem in the Amavis::Cache code: $@";
-  $extra_code_cache = 1;      # release memory occupied by the source code
 }
 if (!@lookup_sql_dsn) { $extra_code_sql = undef }
 else {
@@ -11113,7 +11009,9 @@ sub init($) {
   my($predelete) = @_;  # delete existing db files first?
   my($name) = $db_home;
   $name = "$daemon_chroot_dir $name"  if $daemon_chroot_dir ne '';
-  if ($predelete) {     # delete old database files
+  if ($predelete) {     # delete old database files; this includes cache.db
+                        # and cache-expiry.db of the former result cache,
+                        # which are no longer created
     local(*DIR); my($f);
     opendir(DIR,$db_home) or die "Can't open directory $name: $!";
     while (defined($f = readdir(DIR))) {
@@ -11130,13 +11028,6 @@ sub init($) {
   defined $env or die "BDB bad db env. at $db_home: $BerkeleyDB::Error, $!.";
   do_log(0, sprintf("Creating db in %s/; BerkeleyDB %s, libdb %s",
                     $name, BerkeleyDB->VERSION, $BerkeleyDB::db_version));
-  my($dbc) = BerkeleyDB::Hash->new(
-    -Filename=>'cache.db', -Flags=>DB_CREATE, -Env=>$env );
-  defined $dbc or die "BDB no dbC: $BerkeleyDB::Error, $!.";
-  my($dbq) = BerkeleyDB::Queue->new(
-    -Filename=>'cache-expiry.db', -Flags=>DB_CREATE, -Env=>$env,
-    -Len=>15+1+32 );  # '-ExtentSize' needs DB 3.2.x, e.g. -ExtentSize=>2
-  defined $dbq or die "BDB no dbQ: $BerkeleyDB::Error, $!.";
   my($dbs) = BerkeleyDB::Hash->new(
     -Filename=>'snmp.db', -Flags=>DB_CREATE, -Env=>$env );
   defined $dbs or die "BDB no dbS: $BerkeleyDB::Error, $!.";
@@ -11145,7 +11036,7 @@ sub init($) {
   defined $dbn or die "BDB no dbN: $BerkeleyDB::Error, $!.";
 
   Amavis::DB::SNMP::put_initial_snmp_data($dbs);
-  for my $db ($dbc, $dbq, $dbs, $dbn)
+  for my $db ($dbs, $dbn)
     { $db->db_close==0 or die "BDB db_close: $BerkeleyDB::Error, $!." }
 }
 
@@ -11160,143 +11051,6 @@ sub new {
   bless \$env, $class;
 }
 sub get_db_env { my($self) = shift; $$self }
-
-1;
-
-__DATA__
-#
-package Amavis::Cache;
-# offer an 'IPC::Cache'-compatible interface to a BerkeleyDB-based cache.
-# Replaces methods new,get,set of the memory-based cache.
-use strict;
-use re 'taint';
-
-BEGIN {
-  import Amavis::Util qw(ll do_log);
-}
-
-use BerkeleyDB;
-
-BEGIN {
-  use Exporter ();
-  use vars qw(@ISA @EXPORT @EXPORT_OK %EXPORT_TAGS $VERSION);
-  $VERSION = '2.0342';
-  @ISA = qw(Exporter);
-}
-
-# open existing databases (called by each child process);
-# if $db_env is undef a memory-based cache is created, otherwise use BerkeleyDB
-sub new {
-  my($class,$db_env) = @_;
-  my($dbc,$dbq,$mem_cache);
-  if (!defined($db_env)) {
-    do_log(1,"BerkeleyDB not available, using memory-based local cache");
-    $mem_cache = {};
-  } else {
-    my($env) = $db_env->get_db_env;
-    defined $env or die "BDB bad db env.: $BerkeleyDB::Error, $!.";
-    $dbc = BerkeleyDB::Hash->new(-Filename=>'cache.db', -Env=>$env);
-    defined $dbc or die "BDB no dbC: $BerkeleyDB::Error, $!.";
-    $dbq = BerkeleyDB::Queue->new(-Filename=>'cache-expiry.db', -Env=>$env,
-      -Len=>15+1+32);  # '-ExtentSize' needs DB 3.2.x, e.g. -ExtentSize=>2
-    defined $dbq or die "BDB no dbQ: $BerkeleyDB::Error, $!.";
-  }
-  bless {'db_cache'=>$dbc, 'db_queue'=>$dbq, 'mem_cache'=>$mem_cache}, $class;
-}
-
-sub DESTROY {
-  my($self) = shift;
-  eval { do_log(5,"Amavis::Cache called") };
-  for my $db ($self->{'db_cache'}, $self->{'db_queue'}) {
-    if (defined $db) {
-      eval { $db->db_close==0 or die "db_close: $BerkeleyDB::Error, $!." };
-      if ($@ ne '') { warn "BDB C+Q DESTROY $@" }
-      $db = undef;
-    }
-  }
-}
-
-# purge expired entries from the queue head and enqueue new entry at the tail
-sub enqueue {
-  my($self,$str,$now_utc_iso8601,$expires_utc_iso8601) = @_;
-  my($db) = $self->{'db_cache'};  my($dbq) = $self->{'db_queue'};
-  local($1,$2); my($stat,$key,$val); $key = '';
-  my($qcursor) = $dbq->db_cursor(DB_WRITECURSOR);
-  defined $qcursor or die "BDB Q db_cursor: $BerkeleyDB::Error, $!.";
-  while ( ($stat=$qcursor->c_get($key,$val,DB_NEXT)) == 0 ) {
-    if ($val !~ /^([^ ]+) (.*)\z/s) {
-      do_log(-2,"WARN: queue head invalid, deleting: $val");
-    } else {
-      my($t,$digest) = ($1,$2);
-      last  if $t ge $now_utc_iso8601;
-      my($cursor) = $db->db_cursor(DB_WRITECURSOR);
-      defined $cursor or die "BDB C db_cursor: $BerkeleyDB::Error, $!.";
-      my($v); my($st1) = $cursor->c_get($digest,$v,DB_SET);
-      $st1==0 || $st1==DB_NOTFOUND or die "BDB C c_get: $BerkeleyDB::Error, $!.";
-      if ($st1==0 && $v=~/^([^ ]+) /s) {  # record exists and appears valid
-         if ($1 ne $t) {
-           do_log(5,"enqueue: not deleting: $digest, was refreshed since");
-         } else {  # its expiration time correspond to timestamp in the queue
-           do_log(5,"enqueue: deleting: $digest");
-           my($st2) = $cursor->c_del;     # delete expired entry from the cache
-           $st2==0 || $st2==DB_KEYEMPTY
-             or die "BDB C c_del: $BerkeleyDB::Error, $!.";
-         }
-      }
-      $cursor->c_close==0 or die "BDB C c_close: $BerkeleyDB::Error, $!.";
-    }
-    my($st3) = $qcursor->c_del;
-    $st3==0 || $st3==DB_KEYEMPTY or die "BDB Q c_del: $BerkeleyDB::Error, $!.";
-  }
-  $stat==0 || $stat==DB_NOTFOUND or die "BDB Q c_get: $BerkeleyDB::Error, $!.";
-  $qcursor->c_close==0 or die "BDB Q c_close: $BerkeleyDB::Error, $!.";
-  # insert new expiration request in the queue
-  $dbq->db_put($key, "$expires_utc_iso8601 $str", DB_APPEND) == 0
-    or die "BDB Q db_put: $BerkeleyDB::Error, $!.";
-  # syncing would only be worth doing if we would want the cache to persist
-  # across restarts - but we scratch the databases to avoid rebuild worries
-# $stat = $dbq->db_sync();
-# $stat==0 or warn "BDB Q db_sync, status $stat: $BerkeleyDB::Error, $!.";
-# $stat = $db->db_sync();
-# $stat==0 or warn "BDB C db_sync, status $stat: $BerkeleyDB::Error, $!.";
-}
-
-sub get {
-  my($self,$key) = @_;
-  my($val); my($db) = $self->{'db_cache'};
-  if (!defined($db)) {
-    $val = $self->{'mem_cache'}{$key};  # simple local memory-based cache
-  } else {
-    my($stat) = $db->db_get($key,$val);
-    $stat==0 || $stat==DB_NOTFOUND
-      or die "BDB C c_get: $BerkeleyDB::Error, $!.";
-    local($1,$2);
-    if ($stat==0 && $val=~/^([^ ]+) (.*)/s) { $val = $2 } else { $val = undef }
-  }
-  thaw($val);
-}
-
-sub set {
-  my($self,$key,$obj,$now_utc_iso8601,$expires_utc_iso8601) = @_;
-  my($db) = $self->{'db_cache'};
-  if (!defined($db)) {
-    $self->{'mem_cache'}{$key} = freeze($obj);
-  } else {
-    my($cursor) = $db->db_cursor(DB_WRITECURSOR);
-    defined $cursor or die "BDB C db_cursor: $BerkeleyDB::Error, $!.";
-    my($val); my($stat) = $cursor->c_get($key,$val,DB_SET);
-    $stat==0 || $stat==DB_NOTFOUND
-      or die "BDB C c_get: $BerkeleyDB::Error, $!.";
-    $cursor->c_put($key, $expires_utc_iso8601.' '.freeze($obj),
-                   $stat==0 ? DB_CURRENT : DB_KEYLAST ) == 0
-      or die "BDB C c_put: $BerkeleyDB::Error, $!.";
-    $cursor->c_close==0 or die "BDB C c_close: $BerkeleyDB::Error, $!.";
-  # $stat = $db->db_sync();  # only worth doing if cache were persistent
-  # $stat==0 or warn "BDB C db_sync, status $stat: $BerkeleyDB::Error, $!.";
-    $self->enqueue($key,$now_utc_iso8601,$expires_utc_iso8601);
-  }
-  $obj;
-}
 
 1;
 
