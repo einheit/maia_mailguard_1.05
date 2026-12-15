@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 #
-# fedora 42 installer
+# The Fedora installer, for the releases Fedora supports: Fedora 44 and 45
+# when this was written. Each Fedora release is supported for about 13
+# months, so one installer serves them all, not one per release.
 #
 
 OS=`uname | tr '[A-Z]' '[a-z]'`
@@ -13,16 +15,26 @@ if [ ! -f "${OS}/scripts/installer-lib.sh" ]; then
 fi
 . "./${OS}/scripts/installer-lib.sh"
 
-# The packages it installs: linux/packages/fedora-42.sh, which the upgrade
+# The packages it installs: linux/packages/fedora.sh, which the upgrade
 # reads too (see docs/upgrade.txt)
-. "./${OS}/packages/fedora-42.sh"
+. "./${OS}/packages/fedora.sh"
 
-stage "Maia Mailguard: the installer for Fedora 42"
+fedora_ver=$(. /etc/os-release; echo "${VERSION_ID:-}")
+stage "Maia Mailguard: the installer for Fedora (this is Fedora $fedora_ver)"
+
+# It is made for Fedora 44 and 45. An earlier release no longer gets
+# updates, and its packages may be gone from the mirrors.
+case "$fedora_ver" in
+  ''|*[!0-9]*) ;;
+  *) if [ "$fedora_ver" -lt 44 ]; then
+       warn "Fedora $fedora_ver no longer gets updates; the installer is made for Fedora 44 and 45"
+     fi ;;
+esac
 
 # Maia installed here already: upgraded instead (see docs/upgrade.txt)
 upgrade_if_installed
 
-echo "This script is written for fedora 42 using a mysql DB" 
+echo "This script is written for Fedora using a mysql DB" 
 echo "If using postgresql or other DB, you'll need to manually"
 echo "edit configs in /etc/maia/ and ~www/maia/config.php"
 echo 
