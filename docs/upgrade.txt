@@ -65,8 +65,9 @@ What it does
    A Linux install from before maiad moved to /usr/local/sbin/maiad gets it
    there, and its old place, /var/lib/maia/maiad, becomes a link to it.
 
-   The configuration files, maiad.conf, maia.conf and config.php, are never
-   changed (but for a config.php from before 1.05, which is converted).
+   What the configuration files, maiad.conf, maia.conf and config.php, say
+   is never changed (but for a config.php from before 1.05, which is
+   converted).
    Where this version's defaults differ, this version's file goes beside
    each as <file>.pkgnew, with the host's own database, host name and web
    address settings already in it, so that the two differ only where the
@@ -82,6 +83,16 @@ What it does
    For every .pkgnew, the difference from the file in use is saved under
    diffs/ in the backup folder. Merge what you want of the .pkgnew into the
    file, then delete the .pkgnew.
+
+   The configuration files hold the database password. One that every
+   account on the host can read (mode 644, as earlier installers left them)
+   becomes root's, mode 640, readable by the group that needs it:
+   maiad.conf and maia.conf by the group of Maia's account (the one
+   maiad.conf names, or the one the scripts belong to), config.php by the
+   web server's (www-data, apache, http, www or nginx: the group of the
+   themes' compiled folders). Its .pkgnew too. When the web server's group
+   can not be told, config.php is left as it is, and the upgrade says so.
+   The owner and mode they had are in modes.txt in the backup folder.
 
    The daemon account maiad.conf names, and its home, stay as they are.
 
@@ -119,7 +130,11 @@ running here (Apache, nginx, lighttpd): a DocumentRoot, root or Alias that
 is the folder or a folder above it, or a link to the folder in one of them.
 cron is found in /etc/crontab, the cron.d folders, the users' crontabs and
 the scripts in /etc/cron.hourly, daily and weekly. mx is shown for
-information: the upgrade never changes Postfix. Nor does it install,
+information: the upgrade never changes Postfix. On a host that does not
+scan mail, where Postfix still hands mail to maiad on 127.0.0.1:10024 (a
+web-only host installed before this version, say), nothing listens there
+and the host's own mail waits in Postfix's queue: the upgrade says so at
+its end, with the command that takes the filter out. Nor does it install,
 upgrade or remove a database server: the database is named so that it is
 clear which one the host uses.
 
@@ -425,7 +440,8 @@ starts what ran before: maiad, or the old service of an install from before
 
 It also puts back a web interface from before 1.05 that the upgrade moved
 to the backup folder or upgraded (the old folder, or the old config.php),
-and sets maiad to start at boot or not, as it was. The packages the upgrade
+gives the configuration files it made mode 640 the owner and mode they
+had, and sets maiad to start at boot or not, as it was. The packages the upgrade
 installed stay.
 
 When the upgrade stops before it is done, once it has changed something

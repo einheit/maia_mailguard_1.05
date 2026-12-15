@@ -47,14 +47,11 @@ What goes where
                                     link to /etc/spamassassin), with Maia's
                                     clamav.cf and sanesecurity.cf
 
-maia.conf, maiad.conf and config.php hold the database password. The
-installer copies them as root, with the mode root's umask gives (644 as a
-rule). On a host other people log in to, tighten them:
-
-  chown root:maia /etc/maia/maia.conf /etc/maia/maiad.conf
-  chmod 640 /etc/maia/maia.conf /etc/maia/maiad.conf
-  chown root:www-data /var/www/html/maia/config.php
-  chmod 640 /var/www/html/maia/config.php
+maia.conf, maiad.conf and config.php hold the database password, so they
+are root's, mode 640, and no other account can read them but the group
+that needs them: maia for maia.conf and maiad.conf, and www-data, the web
+server's account, for config.php. An upgrade sets them so on a host
+installed earlier (docs/upgrade.txt).
 
 
 Accounts

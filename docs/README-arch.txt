@@ -58,14 +58,11 @@ The web interface is in /var/www/html/maia, as on the other Linux
 systems, and not in /srv/http, Arch's own place for web pages: the link
 makes Apache find it.
 
-maia.conf, maiad.conf and config.php hold the database password. The
-installer copies them as root, with the mode root's umask gives (644 as a
-rule). On a host other people log in to, tighten them:
-
-  chown root:maia /etc/maia/maia.conf /etc/maia/maiad.conf
-  chmod 640 /etc/maia/maia.conf /etc/maia/maiad.conf
-  chown root:http /var/www/html/maia/config.php
-  chmod 640 /var/www/html/maia/config.php
+maia.conf, maiad.conf and config.php hold the database password, so they
+are root's, mode 640, and no other account can read them but the group
+that needs them: maia for maia.conf and maiad.conf, and http, which
+PHP-FPM runs as, for config.php. An upgrade sets them so on a host
+installed earlier (docs/upgrade.txt).
 
 
 Accounts
@@ -95,7 +92,8 @@ from the AUR. The rest:
   Net_SMTP, Auth_SASL, Log, Net_POP3 and Net_IMAP.
 - Smarty 3, which is only in the AUR: Smarty 3.1.34 from files/ goes in
   /usr/share/php/Smarty, and the installer sets $smarty_path in config.php
-  to it.
+  to it (linux/scripts/arch-fix-smarty-path.sh takes the comment off
+  config.php's own line for it).
 - HTML Purifier 4.18.0, from files/.
 - mcrypt: the libmcrypt package, and PHP's mcrypt extension built from
   PECL (pecl install mcrypt). The web interface needs it only to show mail
@@ -106,9 +104,11 @@ from the AUR. The rest:
 Arch keeps the programs of its Perl packages (sa-update, sa-learn, cpanm)
 in /usr/bin/vendor_perl and /usr/bin/site_perl, which only a login shell
 has in its PATH. In a cron job or a script, name them in full or set PATH.
-maia.conf's $sa_learn, which maiadbtool.pl --expire-bayes uses, says
-/usr/bin/sa-learn: set it to where sa-learn is here ("command -v sa-learn"
-in a login shell says).
+The installer writes where sa-learn is into maia.conf's $sa_learn, which
+maiadbtool.pl --expire-bayes uses; configtest.pl checks that it is there.
+A host installed before that has /usr/bin/sa-learn there, which does not
+exist: set it to where sa-learn is ("command -v sa-learn" in a login
+shell says).
 
 The programs maiad unpacks mail with: arj, unarj, cabextract, lzop, pax,
 lhasa, rpmextract, unrar and 7-Zip (7zip). configtest.pl lists the
@@ -158,23 +158,25 @@ The web interface
 -----------------
 
 Apache serves it at http://HOST/maia/, and PHP-FPM runs its pages, through
-its socket, /run/php-fpm/php-fpm.sock. The installer changes three of
-Arch's files, with patches from files/ in the source tree:
+its socket, /run/php-fpm/php-fpm.sock. The installer leaves Arch's
+httpd.conf and php.ini as they are, and adds two files of its own:
 
-  /etc/httpd/conf/httpd.conf        mod_proxy and mod_proxy_fcgi turned on,
-                                    and index.php as a directory index
-                                    (files/httpd.conf-arch.patch)
-  /etc/httpd/conf/conf.d/php.conf   new: .php pages go to PHP-FPM
-                                    (files/php.conf-fpm)
-  /etc/php/php.ini                  short_open_tag on, PEAR's folder on the
-                                    include path, and the extensions turned
-                                    on: bcmath, gd, gettext, iconv, ldap,
-                                    mysqli, pdo_dblib, pdo_mysql, pdo_pgsql,
-                                    pgsql and mcrypt (files/php.ini.patch)
+  /etc/httpd/conf/conf.d/php.conf   .php pages go to PHP-FPM; mod_proxy and
+                                    mod_proxy_fcgi loaded, unless httpd.conf
+                                    loads them; index.php the index page of
+                                    /srv/http/maia (files/php.conf-fpm)
+  /etc/php/conf.d/maia.ini          the extensions the web interface uses
+                                    (bcmath, gd, gettext, iconv, ldap,
+                                    mysqli, pdo_mysql, pdo_pgsql, pgsql and
+                                    mcrypt, those that are there and not
+                                    loaded already), short_open_tag on, and
+                                    PEAR's folder on the include path
 
-The patches are made against Arch's files as they were when the installer
-was last tested. After a pacman upgrade, look for httpd.conf.pacnew and
-php.ini.pacnew, and merge what changed.
+Arch's httpd.conf reads conf/conf.d/*.conf; the installer adds that line
+at its end if it is missing. A host installed earlier has those changes
+made in httpd.conf and php.ini themselves, by patches; the upgrade does
+not move them. After a pacman upgrade, look there for httpd.conf.pacnew
+and php.ini.pacnew, and merge what changed.
 
 The installer does not load SpamAssassin's rules into Maia's database: run
 load-sa-rules.pl once, and from cron afterwards (docs/cronjob.txt).
