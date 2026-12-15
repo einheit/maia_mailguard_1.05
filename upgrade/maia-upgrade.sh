@@ -1534,6 +1534,25 @@ if [ -d "$conf_dir" ]; then
 fi
 
 # say_web_left: a web interface left as it is, and how it is finished later
+# filter_left: Postfix here still hands mail to maiad's port on this host,
+# which maiad does not serve: the web-only installer set it up so before
+# 1.0.6. Mail sent with sendmail (cron's, the system's) waits in Postfix's
+# queue. Said, not changed: Postfix is the host's.
+filter_left() {
+    [ "${role_scan:-0}" = 1 ] && return 0
+    command -v postconf >/dev/null 2>&1 || return 0
+    _cf=$(postconf -h content_filter 2>/dev/null)
+    case "$_cf" in
+    *"[127.0.0.1]:10024"*|*"[localhost]:10024"*|*"127.0.0.1:10024"*|*"localhost:10024"*) ;;
+    *) return 0 ;;
+    esac
+    echo
+    warn "Postfix here hands mail to maiad ($_cf), but maiad does not scan mail on"
+    warn "this host: what is sent with sendmail, such as cron's mail, waits in its queue."
+    echo "Where this host has the web interface alone, take the filter out (the web"
+    echo "interface sends its own mail through 127.0.0.1:10025, which is not filtered):"
+    echo "  postconf -X content_filter && postfix reload"
+}
 say_web_left() {
     if [ -n "$web_held" ]; then
         warn "The web interface in $web_held was left as it is: $web_hold."
@@ -1550,6 +1569,7 @@ stage "The upgrade is done"
 if [ "$backup_made" = 0 ]; then
     ok "nothing needed changing: this host already has this version"
     say_web_left
+    filter_left
     if [ -s "$tmp/pending" ]; then
         echo
         warn "These are still waiting for their .pkgnew to be merged in:"
@@ -1590,6 +1610,7 @@ if [ "$web_converted" = 1 ]; then
     echo "server's PHP may differ: its admin/configtest.php page shows what that PHP has."
 fi
 say_web_left
+filter_left
 [ "$enable_change" = enable ] && echo "maiad is set to start at boot now."
 [ "$enable_change" = disable ] && echo "maiad is no longer set to start at boot."
 if [ "$from_package" = 1 ]; then
