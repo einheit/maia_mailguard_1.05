@@ -163,21 +163,6 @@
         );
 
 	
-  // A Bayes database for each account ($sa_per_user_bayes)
-  // Set this to the same value as $sa_per_user_bayes in maiad.conf and
-  // maia.conf. With true, a user's statistics page shows how far their own
-  // Bayes database has learned ("Personal spam filter: learning" or
-  // "active"). It changes nothing else: if it does not match the other two
-  // files, the line is shown or hidden when it should not be.
-  $sa_per_user_bayes = false;
-
-  // How many legitimate (ham) and spam messages a Bayes database must have
-  // learned before SpamAssassin uses it: bayes_min_ham_num and
-  // bayes_min_spam_num in SpamAssassin's settings, 200 each unless changed
-  // there. Used only for the statistics line above.
-  $bayes_min_ham_num = 200;
-  $bayes_min_spam_num = 200;
-
   // Chart font to use.  The location and availability of truetype fonts varies 
   // from system to system.  if the font path is set up right, all you have to 
   // do is specify the name of the font without the extension. Leaving it blank 

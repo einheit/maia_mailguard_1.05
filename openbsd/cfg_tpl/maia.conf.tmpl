@@ -109,18 +109,6 @@ $default_max_size = 512*1024;
 #    1 = yes (same as --learn)
 $learning_options = 1;
 
-# A Bayes database for each account ($sa_per_user_bayes)
-#   Set this to the same value as $sa_per_user_bayes in maiad.conf.
-#   With 1, and learning enabled, an item a user confirms as spam or
-#   not spam is learned by that user's own Bayes database as well as by
-#   the site-wide one (items for a domain's or the system's default
-#   account by the site-wide one only). maiad then scans that user's mail
-#   with that database, once it has learned enough. The SpamAssassin
-#   requirements are those given in maiad.conf; if they are not met, the
-#   log says why and only the site-wide database learns.
-
-$sa_per_user_bayes = 0;
-
 # If Bayes training is enabled, automatically learn items
 # with extreme scores, even without user confirmation.
 # Set these values conservatively, or undef to disable.

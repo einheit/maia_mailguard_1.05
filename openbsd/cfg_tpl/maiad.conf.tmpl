@@ -1,4 +1,4 @@
-# Sample maiad.conf file for Maia Mailguard 1.0.6
+# Sample maiad.conf file for Maia Mailguard 1.0.5
 
 use strict;
 
@@ -89,7 +89,7 @@ $X_HEADER_TAG = 'X-Virus-Scanned';
 #   * Will appear in the headers of filtered mail
 #   * Typically the name of the mail filter, e.g. 'Maia Mailguard'
 
-$X_HEADER_LINE = "Maia Mailguard 1.0.6";
+$X_HEADER_LINE = "Maia Mailguard 1.0.5";
 
 
 # Mail domain ($mydomain)
@@ -356,36 +356,6 @@ $sa_local_tests_only = 0;
 #       waiting indefinitely for a network service to respond.
 
 $sa_timeout = 60;
-
-# A Bayes database for each account? ($sa_per_user_bayes)
-#   * Set to 1 to let every Maia account have a Bayes database of its
-#       own, next to the site-wide one, 0 otherwise.
-#   * Mail for an address that belongs to an account is then scanned with
-#       that account's database, once SpamAssassin would use it (by
-#       default 200 spam and 200 ham learned). Until then, and for
-#       addresses covered only by a domain's or the system's default
-#       account, the site-wide database is used.
-#   * A message whose recipients need different databases is scanned
-#       once for each, and stored once for each.
-#   * What SpamAssassin learns by itself from very clear spam and ham
-#       (bayes_auto_learn) goes into both the site-wide database and the
-#       databases of the accounts the message is for, which is how an
-#       account's database gets started.
-#   * Needs SpamAssassin's Bayes database in SQL. The user name in
-#       bayes_sql_override_username stays the site-wide database's name.
-#       If sender reputation (TxRep or AWL) is kept in SQL too,
-#       user_awl_sql_override_username has to be set.
-#   * If this cannot be used with your SpamAssassin settings, maiad says
-#       why in its log at startup and uses the site-wide database only.
-
-$sa_per_user_bayes = 0;
-
-# Most SpamAssassin runs for one message ($sa_per_user_bayes_max_runs)
-#   * Only with $sa_per_user_bayes. A message that would need more runs
-#       than this is scanned once, with the site-wide database, for all
-#       of its recipients.
-
-$sa_per_user_bayes_max_runs = 3;
 
 
 ###########################################################################
