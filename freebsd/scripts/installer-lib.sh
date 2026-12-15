@@ -2,17 +2,18 @@
 # from the top of the source tree:
 #
 #   . ./linux/scripts/installer-lib.sh        (FreeBSD: ./freebsd/scripts/,
-#                                              OpenBSD: ./openbsd/scripts/)
+#                                              OpenBSD: ./openbsd/scripts/,
+#                                              NetBSD: ./netbsd/scripts/)
 #
-# The Linux, the FreeBSD and the OpenBSD copy are the same file: a change to
-# one goes in the others. It is plain sh, for the /bin/sh of the FreeBSD and
-# OpenBSD installers.
+# The Linux, FreeBSD, OpenBSD and NetBSD copies are the same file: a change
+# to one goes in the others. It is plain sh, for the /bin/sh of the BSD
+# installers.
 #
 # Unattended install: with MAIA_INSTALL_UNATTENDED=1 in the environment and
 # the parameters in installer.tmpl, nothing is asked, and a step that needs
 # attention stops the install instead of waiting for Enter (see
-# docs/linux-unattended-install.txt, docs/freebsd-unattended-install.txt and
-# docs/openbsd-install.txt).
+# docs/linux-unattended-install.txt, docs/freebsd-unattended-install.txt,
+# docs/openbsd-install.txt and docs/netbsd-install.txt).
 UNATTENDED=${MAIA_INSTALL_UNATTENDED:-0}
 
 # Colours, on a terminal only: not when the output goes to a file or a pipe,

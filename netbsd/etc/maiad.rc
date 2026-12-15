@@ -1,0 +1,79 @@
+#!/bin/sh
+#
+# PROVIDE: maiad
+# REQUIRE: DAEMON LOGIN
+# BEFORE: mail
+# KEYWORD: shutdown
+#
+# maiad: Maia Mailguard's content filter. Installed as /etc/rc.d/maiad by
+# installers/netbsd.sh, and started at boot with this line in /etc/rc.conf:
+#
+#   maiad=YES
+#
+# maiad starts as root, reads /etc/maia/maiad.conf, and runs as _maia. Its
+# master process names itself "maiad (master)" and writes its pid to
+# /var/run/maia/maiad.pid ($pid_file): this script goes by that file, as
+# rc.subr's own check looks for a process named after the program, which
+# maiad's is not. maiad_flags can give maiad another configuration file
+# (-c FILE).
+
+$_rc_subr_loaded . /etc/rc.subr
+
+name="maiad"
+rcvar=$name
+command="/usr/local/sbin/maiad"
+pidfile="/var/run/maia/maiad.pid"
+start_cmd="maiad_start"
+stop_cmd="maiad_stop"
+status_cmd="maiad_status"
+
+# maiad_pid: the pid in the pid file, if that process is there
+maiad_pid() {
+	[ -f "$pidfile" ] || return 1
+	_pid=$(cat "$pidfile" 2>/dev/null)
+	[ -n "$_pid" ] && kill -0 "$_pid" 2>/dev/null && echo "$_pid"
+}
+
+maiad_start() {
+	if _pid=$(maiad_pid); then
+		echo "maiad is already running as pid $_pid."
+		return 0
+	fi
+	# /var/run is emptied at boot: the pid and lock files' folder
+	install -d -o _maia -g _maia -m 755 /var/run/maia
+	# what maiad unpacks is scanned there by clamd, in the clamav group
+	install -d -o _maia -g clamav -m 2775 /var/lib/maia/tmp
+	echo "Starting maiad."
+	PATH=/usr/pkg/sbin:/usr/pkg/bin:$PATH ${command} ${maiad_flags}
+}
+
+maiad_stop() {
+	if ! _pid=$(maiad_pid); then
+		echo "maiad is not running."
+		return 0
+	fi
+	echo "Stopping maiad."
+	kill -TERM "$_pid"
+	# its children may still be finishing a mail
+	_n=0
+	while kill -0 "$_pid" 2>/dev/null && [ "$_n" -lt 60 ]; do
+		sleep 1
+		_n=$((_n + 1))
+	done
+	if kill -0 "$_pid" 2>/dev/null; then
+		echo "maiad did not stop within a minute."
+		return 1
+	fi
+}
+
+maiad_status() {
+	if _pid=$(maiad_pid); then
+		echo "maiad is running as pid $_pid."
+	else
+		echo "maiad is not running."
+		return 1
+	fi
+}
+
+load_rc_config $name
+run_rc_command "$1"
