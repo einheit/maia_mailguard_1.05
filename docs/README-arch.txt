@@ -1,0 +1,201 @@
+Maia Mailguard on Arch Linux
+============================
+
+How Maia is installed on Arch Linux, and what is particular to it.
+
+  Release      Arch is a rolling release: the installer is for Arch as it
+               is on the day
+  Installer    installers/arch.sh, which ./install runs
+  Unattended   docs/linux-unattended-install.txt
+  Upgrading    run ./install again: docs/upgrade.txt
+
+  ./install
+
+or, from the top of the source tree, as root:
+
+  bash installers/arch.sh
+
+The installer puts everything on one machine: Postfix, ClamAV,
+SpamAssassin, maiad and Maia's scripts, the web interface with Apache and
+PHP-FPM, and, when asked to, MariaDB with Maia's database.
+
+It starts with a full system upgrade (pacman -Syu): Arch does not support
+installing packages on a system that is partly out of date. Expect
+everything installed to be upgraded, and restart afterwards if the kernel
+was.
+
+
+What goes where
+---------------
+
+  /etc/maia/maia.conf               the scripts' configuration
+  /etc/maia/maiad.conf              maiad's configuration
+  /usr/local/sbin/maiad             maiad, root's (docs/maiad-install-path.txt)
+  /var/lib/maia                     the maia account's home:
+    scripts/                        Maia's scripts (configtest.pl, ...)
+    templates/                      the mail templates
+    tmp/, db/                       maiad's working folders
+    maiad                           a link to /usr/local/sbin/maiad
+  /var/log/maia/maiad.log           maiad's log
+  /etc/systemd/system/maiad.service
+                                    maiad's systemd unit
+  /var/run/maia, /var/lock/maia     maiad's pid and lock files; the unit
+                                    makes both folders at each start
+  /usr/local/bin/check-maia-ports.sh  lists what listens on the mail,
+                                    maiad, clamd and database ports
+  /var/www/html/maia                the web interface, with config.php
+  /srv/http/maia                    a link to it, in Apache's document
+                                    root
+  /var/www/cache                    HTML Purifier's cache
+  /var/htmlpurifier                 HTML Purifier (a link to
+                                    /var/htmlpurifier-4.18.0)
+  /usr/share/php/Smarty             Smarty 3
+  /usr/lib/php/pear                 the PEAR modules
+  /etc/mail/spamassassin            SpamAssassin's configuration, with
+                                    Maia's clamav.cf and sanesecurity.cf
+
+The web interface is in /var/www/html/maia, as on the other Linux
+systems, and not in /srv/http, Arch's own place for web pages: the link
+makes Apache find it.
+
+maia.conf, maiad.conf and config.php hold the database password. The
+installer copies them as root, with the mode root's umask gives (644 as a
+rule). On a host other people log in to, tighten them:
+
+  chown root:maia /etc/maia/maia.conf /etc/maia/maiad.conf
+  chmod 640 /etc/maia/maia.conf /etc/maia/maiad.conf
+  chown root:http /var/www/html/maia/config.php
+  chmod 640 /var/www/html/maia/config.php
+
+
+Accounts
+--------
+
+  maia     maiad and the scripts run as it; home /var/lib/maia. Run a
+           command as it with su -s /bin/sh maia -c COMMAND
+  clamav   ClamAV's. /var/lib/maia/tmp, where maiad unpacks mail, belongs
+           to the clamav group (mode 2775) so that clamd can read it.
+  http     Apache's, and PHP-FPM's. The themes' compiled folders and the
+           cache folder are http:http, 775.
+
+
+Packages
+--------
+
+Most of it comes from Arch's repositories with pacman. Nothing is taken
+from the AUR. The rest:
+
+- From CPAN, with cpanm: LWP, forks, IP::Country::Fast, Net::LDAP::LDIF,
+  Crypt::Blowfish, Crypt::CBC, Razor2::Client::Agent and Encode::Detect.
+  base-devel, make and gcc are installed for building them.
+- PEAR itself, which is not in Arch's repositories: its installer, from
+  files/php-pear-arch.tar.gz in the source tree, puts it in
+  /usr/lib/php/pear. Then, with pear: Mail_mimeDecode (with a fix for PHP
+  8, from linux/scripts/fixup-Mail_mimeDecode.sh), Pager, Net_Socket,
+  Net_SMTP, Auth_SASL, Log, Net_POP3 and Net_IMAP.
+- Smarty 3, which is only in the AUR: Smarty 3.1.34 from files/ goes in
+  /usr/share/php/Smarty, and the installer sets $smarty_path in config.php
+  to it.
+- HTML Purifier 4.18.0, from files/.
+- mcrypt: the libmcrypt package, and PHP's mcrypt extension built from
+  PECL (pecl install mcrypt). The web interface needs it only to show mail
+  that maiad stored encrypted. When pacman brings a new PHP version (8.5
+  after 8.4, say), build it again with pecl install mcrypt: until then PHP
+  warns that it can not load mcrypt.so.
+
+Arch keeps the programs of its Perl packages (sa-update, sa-learn, cpanm)
+in /usr/bin/vendor_perl and /usr/bin/site_perl, which only a login shell
+has in its PATH. In a cron job or a script, name them in full or set PATH.
+maia.conf's $sa_learn, which maiadbtool.pl --expire-bayes uses, says
+/usr/bin/sa-learn: set it to where sa-learn is here ("command -v sa-learn"
+in a login shell says).
+
+The programs maiad unpacks mail with: arj, unarj, cabextract, lzop, pax,
+lhasa, rpmextract, unrar and 7-Zip (7zip). configtest.pl lists the
+unpackers it does not find; maiad does without them.
+
+The installer replaces /etc/locale.gen with one that has en_US.UTF-8
+alone, then runs locale-gen. Add your own locales back to it if you need
+them.
+
+
+The services
+------------
+
+  maiad              systemctl status maiad
+  postfix
+  clamav-daemon      clamd
+  clamav-freshclam   keeps ClamAV's signatures up to date
+  httpd              the web interface
+  php-fpm            runs its PHP pages
+  mariadb            when the database was installed here
+
+All are enabled at boot. The spamassassin service (spamd) is stopped and
+disabled: maiad runs SpamAssassin itself.
+
+- Postfix hands mail to maiad on 127.0.0.1:10024 and takes it back on
+  127.0.0.1:10025: content_filter in /etc/postfix/main.cf, and the lines
+  between begin_maia_config and end_maia_config in /etc/postfix/master.cf.
+  The installer keeps main.cf and master.cf as they were beside them, as
+  main.cf-save-<number> and master.cf-save-<number>. Arch's package does
+  not build the aliases database, without which Postfix refuses every
+  local recipient: the installer runs newaliases.
+- clamd: Arch's /etc/clamav/clamd.conf sets no socket. The installer adds
+  one, /run/clamav/clamd.ctl, for the clamav group, which maiad.conf
+  names.
+- SpamAssassin: Arch's package comes without rules, and without them
+  nothing is found to be spam. The installer runs sa-update; keep running
+  it from cron (docs/cronjob.txt).
+- MariaDB, when installed here: the mariadb package (not mariadb-lts,
+  whose libraries conflict with what Perl's database drivers need),
+  initialised with mariadb-install-db. That makes anonymous accounts,
+  which MariaDB would prefer to Maia's own for a connection from
+  localhost: the installer drops them. Then the database maia, utf8mb4,
+  and the account maia, with the tables from files/maia-mysql-linux.sql.
+
+
+The web interface
+-----------------
+
+Apache serves it at http://HOST/maia/, and PHP-FPM runs its pages, through
+its socket, /run/php-fpm/php-fpm.sock. The installer changes three of
+Arch's files, with patches from files/ in the source tree:
+
+  /etc/httpd/conf/httpd.conf        mod_proxy and mod_proxy_fcgi turned on,
+                                    and index.php as a directory index
+                                    (files/httpd.conf-arch.patch)
+  /etc/httpd/conf/conf.d/php.conf   new: .php pages go to PHP-FPM
+                                    (files/php.conf-fpm)
+  /etc/php/php.ini                  short_open_tag on, PEAR's folder on the
+                                    include path, and the extensions turned
+                                    on: bcmath, gd, gettext, iconv, ldap,
+                                    mysqli, pdo_dblib, pdo_mysql, pdo_pgsql,
+                                    pgsql and mcrypt (files/php.ini.patch)
+
+The patches are made against Arch's files as they were when the installer
+was last tested. After a pacman upgrade, look for httpd.conf.pacnew and
+php.ini.pacnew, and merge what changed.
+
+The installer does not load SpamAssassin's rules into Maia's database: run
+load-sa-rules.pl once, and from cron afterwards (docs/cronjob.txt).
+
+
+Afterwards
+----------
+
+configtest.pl checks what maiad and the scripts need:
+
+  su -s /bin/sh maia -c /var/lib/maia/scripts/configtest.pl
+
+and admin/configtest.php what the web interface needs:
+
+  http://HOST/maia/admin/configtest.php
+
+Then set up the web interface at http://HOST/maia/internal-init.php, and
+register its first administrator at
+http://HOST/maia/login.php?super=register.
+
+Cron jobs keep the quarantine, the rules and the statistics up to date:
+docs/cronjob.txt has a crontab for the maia account (crontab -u maia -e).
+Arch has no cron by default: install cronie and enable it
+(systemctl enable --now cronie), or use systemd timers.

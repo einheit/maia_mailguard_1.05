@@ -1,0 +1,249 @@
+Maia Mailguard on NetBSD
+========================
+
+How Maia is installed on NetBSD, and what is particular to it.
+
+  Releases     NetBSD 10 and 11, the releases NetBSD supports (10.2 and
+               11.1 are tested)
+  Installer    installers/netbsd.sh, which ./install runs
+  Unattended   "Unattended install", below
+  Upgrading    run ./install again: docs/upgrade.txt
+
+  ./install
+
+or, from the top of the source tree, as root:
+
+  sh installers/netbsd.sh
+
+The installer asks a few questions, then puts everything on one machine:
+ClamAV, SpamAssassin, maiad and Maia's scripts, the web interface with
+Apache and PHP 8.3, and, when asked to, MariaDB with Maia's database, and
+sets up NetBSD's own Postfix to hand mail to maiad.
+
+What sets NetBSD apart: everything but Postfix comes from pkgsrc and
+lives under /usr/pkg; Perl is pkgsrc's, so maiad and the scripts are
+pointed at it as they are installed; and Perl's MySQL driver is built
+from CPAN, as pkgsrc's does not work with MariaDB.
+
+
+What goes where
+---------------
+
+Maia has the layout of its Linux installs: the configuration in /etc,
+maiad in /usr/local/sbin, and its working folders in the home of the
+account it runs as.
+
+  /etc/maia/maia.conf, maiad.conf   the configuration (root's, readable
+                                    by _maia, mode 640: they hold the
+                                    database password)
+  /usr/local/sbin/maiad             maiad, root's (docs/maiad-install-path.txt)
+  /var/lib/maia                     the _maia account's home:
+    scripts/                        Maia's scripts (configtest.pl, ...)
+    templates/                      the mail templates
+    tmp/, db/                       maiad's working folders
+    maiad                           a link to /usr/local/sbin/maiad
+  /var/log/maia/maiad.log           maiad's log
+  /var/run/maia                     its pid and lock files; the rc.d
+                                    script makes the folder
+  /etc/rc.d/maiad                   its rc.d script (maiad=YES in
+                                    /etc/rc.conf)
+  /var/www/maia                     the web interface, with config.php
+                                    (root's, readable by www, mode 640)
+  /var/www/cache                    HTML Purifier's cache
+  /var/htmlpurifier                 HTML Purifier (a link to
+                                    /var/htmlpurifier-4.18.0)
+  /usr/pkg/lib/php/8.3              the PEAR modules, Smarty 3, and
+                                    phpseclib with its mcrypt_compat
+                                    ("pear config-get php_dir" says where)
+  /usr/pkg/etc/spamassassin         SpamAssassin's configuration, with
+                                    Maia's clamav.cf and sanesecurity.cf
+  /var/spamassassin                 its rules, from sa-update
+  /usr/pkg/etc/httpd/maia.conf      Apache's configuration for /maia/
+
+maiad and the scripts are the Linux copies. NetBSD has no Perl of its own,
+so the installer points their first line at pkgsrc's, /usr/pkg/bin/perl,
+as it installs them (netbsd/scripts/pkgsrc-perl.sh), and the upgrade does
+the same each time it replaces them.
+
+pkgsrc keeps its programs in /usr/pkg/bin and /usr/pkg/sbin, and its
+configuration in /usr/pkg/etc. Have both bin folders in PATH, in cron jobs
+too: sa-update, sa-learn, freshclam and the mariadb client are there.
+
+
+Accounts
+--------
+
+  _maia     maiad and the scripts run as it; home /var/lib/maia, no login
+            shell. Run a command as it with su -m _maia -c COMMAND
+  clamav    ClamAV's. _maia is in the clamav group, to reach clamd's
+            socket, and /var/lib/maia/tmp, where maiad unpacks mail,
+            belongs to that group (mode 2775) so that clamd can read it.
+  www       Apache's and PHP-FPM's. The themes' compiled folders are
+            _maia:www, the cache folder www:www, both 775.
+
+The account is _maia, named the way NetBSD names its services' accounts.
+
+
+Packages
+--------
+
+The packages are pkgsrc's binary packages, installed with pkgin; on a
+system without pkgin the installer adds it first, with pkg_add. Each one
+is checked afterwards, and for one that is missing the installer shows
+what pkg_add said. The rest:
+
+- Perl's MySQL driver, built from CPAN: see below.
+- From PEAR, with pear: Mail, Mail_Mime, Mail_mimeDecode (with a fix for
+  PHP 8), Pager, Net_Socket, Net_SMTP, Auth_SASL, Log, Net_POP3, Net_IMAP,
+  Numbers_Roman, Numbers_Words and Math_BigInteger.
+- Smarty 3.1.34 and HTML Purifier 4.18.0, from files/ in the source tree.
+- mcrypt: pkgsrc has no PHP mcrypt extension. phpseclib and its
+  mcrypt_compat, fetched from GitHub, go in PEAR's folder and take its
+  place. The web interface needs it only to show mail that maiad stored
+  encrypted.
+
+Not installed:
+
+- Razor (Razor2::Client::Agent) is not packaged for NetBSD. configtest.pl
+  lists it as missing; SpamAssassin needs it only for its Razor checks,
+  and does the rest without it.
+- rar: pkgsrc's is RARLAB's Linux program, which would bring Linux
+  emulation with it. maiad unpacks RAR archives with unrar, which is
+  installed, and with 7-Zip.
+- PHP's gd extension, php83-gd, when pkgsrc's binary packages lack the gd
+  library build it needs, as they did in December 2026: the installer says
+  it could not install it, and admin/configtest.php warns. gd only draws
+  the charts on the statistics pages; the rest of the web interface works
+  without it. Once pkgsrc has it, "pkgin install php83-gd" and
+  "/etc/rc.d/php_fpm83 restart" add it.
+
+
+Perl's MySQL driver
+-------------------
+
+pkgsrc's p5-DBD-mysql is DBD::mysql 5, which works only with MySQL 8.0's
+client library. That library can not be installed beside MariaDB: pkgin
+would remove MariaDB's client to make room for it. So the installer never
+installs p5-DBD-mysql, and neither should you: "pkgin install
+p5-DBD-mysql" on a Maia host takes MariaDB's client away.
+
+Instead it builds DBD::mysql 4.052, the last version that works with
+MariaDB's client, from CPAN against that client, with cpanm. That takes a
+few seconds, and needs the base system's compiler (the comp set, which a
+standard install has) and CPAN on the Internet.
+
+After pkgsrc's Perl moves to a new version, the driver has to be built
+again: configtest.pl then reports DBD::mysql missing, and running the
+installer again (which upgrades the install) builds it.
+
+The PostgreSQL driver, p5-DBD-postgresql, is pkgsrc's package.
+
+
+The services
+------------
+
+pkgsrc leaves its rc.d scripts among its examples, in
+/usr/pkg/share/examples/rc.d. The installer copies those it uses to
+/etc/rc.d, and sets each to start at boot in /etc/rc.conf, as it does
+maiad's own:
+
+  maiad=YES        /etc/rc.d/maiad start|stop|status
+  postfix=YES
+  clamd=YES
+  freshclamd=YES   keeps ClamAV's signatures up to date
+  apache=YES       the web interface
+  php_fpm83=YES    runs its PHP pages
+  mariadb=YES      when the database was installed here
+
+After a pkgsrc upgrade of one of those packages, compare its script in
+/usr/pkg/share/examples/rc.d with the copy in /etc/rc.d.
+
+- Postfix is NetBSD's own, in the base system, with its configuration in
+  /etc/postfix; /etc/mailer.conf points the mail programs at it. Its
+  master.cf comes with the smtpd on port 25 commented out, so a fresh
+  NetBSD takes no mail from the network: the installer turns it on.
+  Postfix hands mail to maiad on 127.0.0.1:10024 and takes it back on
+  127.0.0.1:10025, as on the other platforms (the maia_config lines in
+  /etc/postfix/master.cf).
+- clamd listens on /var/clamav/clamd.sock, set in /usr/pkg/etc/clamd.conf.
+- SpamAssassin is the package; sa-update keeps its rules in
+  /var/spamassassin/<version>, which maia.conf names ($system_rules_dir),
+  and the installer loads them into Maia's database with
+  load-sa-rules.pl. maiad runs SpamAssassin itself: spamd is not used.
+- MariaDB, with DB_INSTALL: the server package; its rc.d script makes the
+  system tables the first time it starts, in /var/db/mariadb. The
+  database uses utf8mb4, with its account for localhost and for any host.
+
+
+The web interface
+-----------------
+
+Apache serves it at http://HOST/maia/, and PHP 8.3's PHP-FPM (php_fpm83)
+runs its pages, through its socket, /var/run/php-fpm83. NetBSD's own
+httpd can not run PHP-FPM, so Apache comes from pkgsrc. The installer
+puts netbsd/etc/httpd-maia.conf in /usr/pkg/etc/httpd/maia.conf, adds a
+line reading it at the end of /usr/pkg/etc/httpd/httpd.conf, and turns on
+mod_proxy and mod_proxy_fcgi there.
+
+The PHP extensions it uses (bcmath, gd, iconv, imap, mbstring, mysqli,
+pdo_mysql, pdo_pgsql, pgsql) are packages, which turn themselves on with a
+file each in /usr/pkg/etc/php/8.3/php.d. PHP's command line is php83.
+
+
+Unattended install
+------------------
+
+With MAIA_INSTALL_UNATTENDED=1 in the environment the installer asks
+nothing, and takes the parameters from installer.tmpl, in the directory
+it is run from (the top of the source tree). It is the file it writes
+itself after asking its questions:
+
+  HOST=mx
+  FQDN=mx.example.com
+  DOMAIN=example.com
+  DBSERVER=localhost
+  DBUSER=maia
+  DBNAME=maia
+  MAIAPASS=the-database-password
+  WEBSRV=mx.example.com
+  DB_INSTALL
+  RELAY=smtp.example.com
+
+  HOST      the short host name
+  FQDN      the fully qualified host name
+  DOMAIN    the mail domain
+  DBSERVER  the database server; localhost with DB_INSTALL
+  DBUSER    the database account Maia uses
+  DBNAME    the database
+  MAIAPASS  that account's password
+  WEBSRV    the name the web interface is reached at
+
+DB_INSTALL, a line by itself, installs MariaDB here and creates the
+database. Leave it out when the database is on another server. RELAY
+names a relay host for outgoing mail; leave it out when none is needed.
+ROOTPASS, if MariaDB's root account has a password, gives it.
+
+  MAIA_INSTALL_UNATTENDED=1 sh installers/netbsd.sh </dev/null
+
+A step that needs attention stops the install, where it would wait for
+Enter otherwise.
+
+
+Afterwards
+----------
+
+configtest.pl checks what maiad and the scripts need:
+
+  su -m _maia -c /var/lib/maia/scripts/configtest.pl
+
+and admin/configtest.php what the web interface needs:
+
+  http://HOST/maia/admin/configtest.php
+
+Then set up the web interface at http://HOST/maia/internal-init.php, and
+register its first administrator at
+http://HOST/maia/login.php?super=register.
+
+Cron jobs keep the quarantine, the rules and the statistics up to date:
+docs/cronjob.txt has a crontab; on NetBSD the account is _maia
+(crontab -u _maia -e), and sa-update is /usr/pkg/bin/sa-update.

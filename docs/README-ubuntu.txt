@@ -1,0 +1,153 @@
+Maia Mailguard on Ubuntu
+========================
+
+How Maia is installed on Ubuntu, and what is particular to it. Debian has
+its own notes, docs/README-debian.txt.
+
+  Release      Ubuntu 24.04 LTS
+  Installer    installers/ubuntu-24.sh, which ./install runs
+  Unattended   docs/linux-unattended-install.txt
+  Upgrading    run ./install again: docs/upgrade.txt
+
+  ./install
+
+or, from the top of the source tree, as root:
+
+  bash installers/ubuntu-24.sh
+
+The installer puts everything on one machine: Postfix, ClamAV,
+SpamAssassin, maiad and Maia's scripts, the web interface with Apache, and,
+when asked to, MariaDB with Maia's database.
+
+
+What goes where
+---------------
+
+  /etc/maia/maia.conf               the scripts' configuration
+  /etc/maia/maiad.conf              maiad's configuration
+  /usr/local/sbin/maiad             maiad, root's (docs/maiad-install-path.txt)
+  /var/lib/maia                     the maia account's home:
+    scripts/                        Maia's scripts (configtest.pl, ...)
+    templates/                      the mail templates
+    tmp/, db/                       maiad's working folders
+    maiad                           a link to /usr/local/sbin/maiad
+  /var/log/maia/maiad.log           maiad's log
+  /etc/systemd/system/maiad.service maiad's systemd unit
+  /var/run/maia, /var/lock/maia     maiad's pid and lock files; the unit
+                                    makes both folders at each start
+  /usr/local/bin/check-maia-ports.sh  lists what listens on the mail,
+                                    maiad, clamd and database ports
+  /var/www/html/maia                the web interface, with config.php
+  /var/www/cache                    HTML Purifier's cache
+  /var/htmlpurifier                 HTML Purifier (a link to
+                                    /var/htmlpurifier-4.18.0)
+  /usr/share/php                    the PEAR modules, and Smarty: a link
+                                    Smarty to the smarty3 package's folder
+  /etc/mail/spamassassin            SpamAssassin's configuration (Ubuntu's
+                                    link to /etc/spamassassin), with Maia's
+                                    clamav.cf and sanesecurity.cf
+
+maia.conf, maiad.conf and config.php hold the database password. The
+installer copies them as root, with the mode root's umask gives (644 as a
+rule). On a host other people log in to, tighten them:
+
+  chown root:maia /etc/maia/maia.conf /etc/maia/maiad.conf
+  chmod 640 /etc/maia/maia.conf /etc/maia/maiad.conf
+  chown root:www-data /var/www/html/maia/config.php
+  chmod 640 /var/www/html/maia/config.php
+
+
+Accounts
+--------
+
+  maia       maiad and the scripts run as it; home /var/lib/maia. Run a
+             command as it with su -s /bin/sh maia -c COMMAND
+  clamav     ClamAV's. /var/lib/maia/tmp, where maiad unpacks mail,
+             belongs to the clamav group (mode 2775) so that clamd can
+             read it.
+  www-data   Apache's. The themes' compiled folders are maia:www-data, the
+             cache folder www-data:maia, both 775.
+
+
+Packages
+--------
+
+Everything comes from Ubuntu's own packages with apt, many of them from
+its universe component, which a standard install has enabled, except:
+
+- From CPAN, with cpanm (in /usr/local/share/perl): Digest::SHA1,
+  IP::Country::Fast, LWP, Net::LDAP::LDIF and Crypt::Blowfish. make, gcc
+  and patch are installed for building them.
+- From PEAR, with pear: Mail_mimeDecode (with a fix for PHP 8, from
+  linux/scripts/fixup-Mail_mimeDecode.sh), Pager, Net_Socket, Net_SMTP,
+  Auth_SASL, Log, Net_POP3, Net_IMAP, Numbers_Roman, Numbers_Words.
+- HTML Purifier 4.18.0, from files/ in the source tree.
+
+No other repository is added. mcrypt, which the web interface needs only
+to show mail that maiad stored encrypted, is Ubuntu's php-mcrypt package,
+and IMAP logins use its php-imap.
+
+The installer removes Exim if it is installed (apt remove --purge exim4
+and its packages), as Postfix takes its place, and replaces
+/etc/locale.gen with one that has en_US.UTF-8 alone, then runs locale-gen.
+Add your own locales back to it if you need them.
+
+
+The services
+------------
+
+  maiad              systemctl status maiad
+  postfix
+  clamav-daemon      clamd
+  clamav-freshclam   keeps ClamAV's signatures up to date
+  apache2            the web interface (PHP runs inside it, mod_php)
+  mariadb            when the database was installed here
+
+All are enabled at boot. spamd is stopped and disabled: maiad runs
+SpamAssassin itself.
+
+- Postfix hands mail to maiad on 127.0.0.1:10024 and takes it back on
+  127.0.0.1:10025: content_filter in /etc/postfix/main.cf, and the lines
+  between begin_maia_config and end_maia_config in /etc/postfix/master.cf.
+  The installer keeps main.cf and master.cf as they were beside them, as
+  main.cf-save-<number> and master.cf-save-<number>.
+- clamd listens on /run/clamav/clamd.ctl, Ubuntu's own setting, which
+  maiad.conf names.
+- AppArmor confines clamd on Ubuntu. Its profile lets it read amavisd-new's
+  folders but not Maia's, so the installer adds two lines for
+  /var/lib/maia/tmp to /etc/apparmor.d/local/usr.sbin.clamd. If you move
+  maiad's tmp folder, change them too, or clamd can not read the mail
+  maiad asks it to scan.
+- MariaDB, when installed here: the database maia, utf8mb4, and the
+  account maia, with the tables from files/maia-mysql-linux.sql.
+
+
+The web interface
+-----------------
+
+Apache serves it from /var/www/html/maia, inside its default site, at
+http://HOST/maia/. PHP is the release's own (libapache2-mod-php), with
+php-mysql, php-pgsql, php-mbstring, php-bcmath, php-gd, php-xml, php-imap,
+php-mcrypt and php-pear.
+
+The installer does not load SpamAssassin's rules into Maia's database: run
+load-sa-rules.pl once, and from cron afterwards (docs/cronjob.txt).
+
+
+Afterwards
+----------
+
+configtest.pl checks what maiad and the scripts need:
+
+  su -s /bin/sh maia -c /var/lib/maia/scripts/configtest.pl
+
+and admin/configtest.php what the web interface needs:
+
+  http://HOST/maia/admin/configtest.php
+
+Then set up the web interface at http://HOST/maia/internal-init.php, and
+register its first administrator at
+http://HOST/maia/login.php?super=register.
+
+Cron jobs keep the quarantine, the rules and the statistics up to date:
+docs/cronjob.txt has a crontab for the maia account (crontab -u maia -e).

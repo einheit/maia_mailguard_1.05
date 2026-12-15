@@ -13,7 +13,7 @@
 # the parameters in installer.tmpl, nothing is asked, and a step that needs
 # attention stops the install instead of waiting for Enter (see
 # docs/linux-unattended-install.txt, docs/freebsd-unattended-install.txt,
-# docs/openbsd-install.txt and docs/netbsd-install.txt).
+# docs/README-openbsd.txt and docs/README-netbsd.txt).
 UNATTENDED=${MAIA_INSTALL_UNATTENDED:-0}
 
 # Colours, on a terminal only: not when the output goes to a file or a pipe,
