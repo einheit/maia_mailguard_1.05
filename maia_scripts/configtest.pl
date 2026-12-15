@@ -312,6 +312,12 @@
         } elsif ($type eq "perl") {
             $version = $];
 
+        # OpenBSD's own file(1), part of the base system, has no -v and no
+        # version of its own: it is the system's.
+        } elsif ($component eq "file(1)" && $^O eq "openbsd") {
+            $version = `uname -r`;
+            chomp($version);
+
         # it's an external app, invoke its version-printing command
         # and grab the result with an app-specific regular expression.
         } else {

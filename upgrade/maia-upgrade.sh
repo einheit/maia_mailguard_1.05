@@ -97,6 +97,20 @@ freebsd)
     maiad_old=
     cfg_tpl=freebsd/cfg_template
     ;;
+openbsd)
+    # the Linux layout, and the Linux copies of maiad and the scripts
+    # (installers/openbsd.sh, docs/openbsd-install.txt)
+    conf_dir=/etc/maia
+    scripts_dir=/var/lib/maia/scripts
+    templates_dir=/var/lib/maia/templates
+    web_dir=/var/www/maia
+    service_src=openbsd/etc/maiad.rc
+    service_file=/etc/rc.d/maiad
+    sa_dir=/etc/mail/spamassassin
+    maiad_src=linux/maiad
+    maiad_old=/var/lib/maia/maiad
+    cfg_tpl=openbsd/cfg_tpl
+    ;;
 *)
     fail "no upgrade for $OS"
     exit 1
@@ -104,6 +118,7 @@ freebsd)
 esac
 maiad_bin=/usr/local/sbin/maiad
 scripts_src=${OS}/maia_scripts
+[ "$OS" = openbsd ] && scripts_src=linux/maia_scripts
 
 # A web interface's config.php from before 1.05, which connects to the
 # database with a PEAR DB string ("mysql://user:password@...") in
@@ -164,7 +179,7 @@ fi
 # ---------------------------------------------------------------- helpers
 
 # A file's owner and mode, to give the file that replaces it.
-if [ "$OS" = freebsd ]; then
+if [ "$OS" = freebsd ] || [ "$OS" = openbsd ]; then
     owner_of() { stat -f '%u:%g' "$1"; }
     mode_of()  { stat -f '%Lp' "$1"; }
     user_of()  { stat -f '%Su' "$1"; }
@@ -195,12 +210,18 @@ setting() {
 maiad_running() {
     if [ "$OS" = freebsd ]; then
         service maiad onestatus >/dev/null 2>&1
+    elif [ "$OS" = openbsd ]; then
+        rcctl check maiad >/dev/null 2>&1
     else
         systemctl -q is-active maiad 2>/dev/null
     fi
 }
 maiad_stop() {
-    if [ "$OS" = freebsd ]; then service maiad onestop; else systemctl stop maiad; fi
+    case "$OS" in
+    freebsd) service maiad onestop ;;
+    openbsd) rcctl stop maiad ;;
+    *) systemctl stop maiad ;;
+    esac
 }
 # Is maiad set to start at boot?
 maiad_enabled() {
@@ -212,12 +233,18 @@ maiad_enabled() {
         esac
     elif [ "$OS" = freebsd ]; then
         service maiad enabled >/dev/null 2>&1
+    elif [ "$OS" = openbsd ]; then
+        rcctl ls on 2>/dev/null | grep -q -x maiad
     else
         systemctl -q is-enabled maiad 2>/dev/null
     fi
 }
 maiad_start() {
-    if [ "$OS" = freebsd ]; then service maiad onestart; else systemctl start maiad; fi
+    case "$OS" in
+    freebsd) service maiad onestart ;;
+    openbsd) rcctl start maiad ;;
+    *) systemctl start maiad ;;
+    esac
 }
 # start_again: the daemon stopped for the upgrade starts again, when the
 # upgrade stops before replacing it
@@ -241,6 +268,8 @@ maiad_set_boot() {
     if [ "$OS" = freebsd ]; then
         rc_conf_before=$(sysrc -f /etc/rc.conf -n maiad_enable 2>/dev/null)
         sysrc -f /etc/rc.conf maiad_enable="$1" >/dev/null
+    elif [ "$OS" = openbsd ]; then
+        if [ "$1" = YES ]; then rcctl enable maiad; else rcctl disable maiad; fi
     elif [ "$1" = YES ]; then
         systemctl -q enable maiad
     else
@@ -392,6 +421,8 @@ rollback_start() {
     case "$enable_change$OS" in
     enablelinux)   echo 'systemctl disable maiad' ;;
     disablelinux)  echo 'systemctl enable maiad' ;;
+    enableopenbsd)  echo 'rcctl disable maiad' ;;
+    disableopenbsd) echo 'rcctl enable maiad' ;;
     *freebsd)
         if [ -n "$enable_change" ] && [ -n "$rc_conf_before" ]; then
             echo "sysrc -f /etc/rc.conf maiad_enable=$rc_conf_before"
@@ -401,7 +432,11 @@ rollback_start() {
         ;;
     esac
     if [ "$was_running" = 1 ]; then
-        [ "$OS" = freebsd ] && echo 'service maiad onestart' || echo 'systemctl start maiad'
+        case "$OS" in
+        freebsd) echo 'service maiad onestart' ;;
+        openbsd) echo 'rcctl start maiad' ;;
+        *) echo 'systemctl start maiad' ;;
+        esac
     fi
     return 0
 }
@@ -410,13 +445,20 @@ rollback_start() {
 # upgrade added, puts back what it replaced, and the maia package if it was
 # removed, and restarts maiad.
 write_rollback() {
+    # (no case inside $( ) below: OpenBSD's ksh takes a pattern's ")" for
+    # the end of the command substitution)
+    case "$OS" in
+    freebsd) maiad_stop_line='service maiad onestop 2>/dev/null' ;;
+    openbsd) maiad_stop_line='rcctl stop maiad 2>/dev/null' ;;
+    *) maiad_stop_line='systemctl stop maiad 2>/dev/null' ;;
+    esac
     cat >"$backup/rollback.sh" <<ROLLBACK
 #!/bin/sh
 # Puts back what maia-upgrade.sh replaced on $(date '+%Y-%m-%d %H:%M'), and
 # removes what it added. Run as root. The database is not touched: to undo a
 # layout upgrade, restore the dump in this folder, if one was made.
 cd "\$(dirname "\$0")" || exit 1
-$( [ "$OS" = freebsd ] && echo 'service maiad onestop 2>/dev/null' || echo 'systemctl stop maiad 2>/dev/null' )
+$maiad_stop_line
 while read -r f; do
     if [ -d "\$f" ] && [ ! -L "\$f" ]; then rm -rf "\$f"; else rm -f "\$f"; fi
 done <new.txt
@@ -437,8 +479,8 @@ done
 [ -f dirs.txt ] && while read -r d; do
     ( cd "files\$d" && find . -type d ) | sed 's|^\\.||' | while read -r sub; do
         mkdir -p "\$d\$sub"
-        chown "\$($( [ "$OS" = freebsd ] && echo "stat -f '%u:%g'" || echo "stat -c '%u:%g'") "files\$d\$sub")" "\$d\$sub"
-        chmod "\$($( [ "$OS" = freebsd ] && echo "stat -f '%Lp'" || echo "stat -c '%a'") "files\$d\$sub")" "\$d\$sub"
+        chown "\$($( [ "$OS" = linux ] && echo "stat -c '%u:%g'" || echo "stat -f '%u:%g'") "files\$d\$sub")" "\$d\$sub"
+        chmod "\$($( [ "$OS" = linux ] && echo "stat -c '%a'" || echo "stat -f '%Lp'") "files\$d\$sub")" "\$d\$sub"
     done
 done <dirs.txt
 # the maia package, if it was removed (-M: what it depends on may be missing)
@@ -857,9 +899,9 @@ if [ -s "$tmp/scan-missing" ] || [ -s "$tmp/web-missing" ] || [ "$need_php" = 1 
     sed 's/^/  the web interface: /' "$tmp/web-missing"
     [ "$need_php" = 1 ] && echo "  PHP's command line, for the upgrade to check the web interface with"
     if [ "$need_scan" = 1 ] || [ "$need_web" = 1 ]; then
-        if [ "$OS" = freebsd ]; then
-            echo "It is installed first, as the FreeBSD installers install it"
-            echo "($( [ "$need_scan" = 1 ] && echo 'freebsd/scripts/scanner-packages.sh')$( [ "$need_scan$need_web" = 11 ] && echo ', ')$( [ "$need_web" = 1 ] && echo 'freebsd/scripts/web-packages.sh'))."
+        if [ "$OS" = freebsd ] || [ "$OS" = openbsd ]; then
+            echo "It is installed first, as $( [ "$OS" = freebsd ] && echo 'the FreeBSD installers install' || echo 'installers/openbsd.sh installs') it"
+            echo "($( [ "$need_scan" = 1 ] && echo "$OS/scripts/scanner-packages.sh")$( [ "$need_scan$need_web" = 11 ] && echo ', ')$( [ "$need_web" = 1 ] && echo "$OS/scripts/web-packages.sh"))."
         else
             echo "It is installed first, as installers/$pk_name.sh installs it (linux/packages/$pk_name.sh:"
             echo "$( [ "$need_scan" = 1 ] && echo 'the Perl modules')$( [ "$need_scan$need_web" = 11 ] && echo ' and ')$( [ "$need_web" = 1 ] && echo "the web interface's packages"))."

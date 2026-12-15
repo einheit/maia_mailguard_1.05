@@ -1,0 +1,26 @@
+#!/bin/ksh
+#
+# maiad: Maia Mailguard's content filter. Installed as /etc/rc.d/maiad:
+#
+#   rcctl enable maiad
+#   rcctl start maiad
+#
+# maiad starts as root, reads /etc/maia/maiad.conf, and runs as _maia. With
+# no argument it starts; maiad_flags can give it another configuration
+# file (-c FILE). Its master process names itself "maiad (master)", which
+# ps shows as "perl: maiad (master)": rc.subr matches the whole line.
+
+daemon="/usr/local/sbin/maiad"
+daemon_timeout=60
+
+. /etc/rc.d/rc.subr
+
+pexp=".*maiad \(master\)"
+
+rc_pre() {
+	# /var/run is emptied at boot: the pid and lock files' folder
+	install -d -o _maia -g _maia -m 755 /var/run/maia
+	install -d -o _maia -g _clamav -m 2775 /var/lib/maia/tmp
+}
+
+rc_cmd $1

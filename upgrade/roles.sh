@@ -31,7 +31,16 @@ real_dir() { (cd "$1" 2>/dev/null && pwd -P); }
 # web_servers: each web server set to start at boot or running here, with
 # the files of its configuration that are in use: NAME|FILES
 web_servers() {
-    if [ "$OS" = freebsd ]; then
+    if [ "$OS" = openbsd ]; then
+        for s in httpd nginx apache2; do
+            rcctl ls on 2>/dev/null | grep -q -x "$s" || rcctl check "$s" >/dev/null 2>&1 || continue
+            case "$s" in
+            httpd) echo "$s|/etc/httpd.conf" ;;
+            nginx) echo "$s|/etc/nginx" ;;
+            apache2) echo "$s|/etc/apache2" ;;
+            esac
+        done
+    elif [ "$OS" = freebsd ]; then
         for s in apache24 nginx lighttpd; do
             service "$s" enabled >/dev/null 2>&1 || service "$s" onestatus >/dev/null 2>&1 || continue
             echo "$s|/usr/local/etc/$s"
@@ -90,6 +99,8 @@ web_served() {
         # shellcheck disable=SC2086
         web_roots $_files >"$tmp/web-roots"
         while IFS='|' read -r _root _file; do
+            # (OpenBSD's httpd runs chrooted in /var/www: its roots are in it)
+            [ "$OS" = openbsd ] && [ "$_name" = httpd ] && _root=/var/www${_root%/}
             _r=$(real_dir "$_root") || continue
             case "$_dir/" in
             "${_r%/}/"*) echo "$_name serves it ($_file)"; return 0 ;;

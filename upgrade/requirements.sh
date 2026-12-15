@@ -37,13 +37,20 @@ packages_find() {
         fi
         return 0
     fi
+    if [ "$OS" = openbsd ]; then
+        pk_name=openbsd
+        . "./openbsd/scripts/scanner-packages.sh"
+        . "./openbsd/scripts/web-packages.sh"
+        pk_scan=1; pk_web=1
+        return 0
+    fi
     pk_name=${MAIA_INSTALLER:-}
     if [ -z "$pk_name" ] && [ -f /etc/os-release ]; then
-        pk_name=$( . /etc/os-release
-            case "$ID" in
-            arch) echo arch ;;
-            *) echo "$ID-${VERSION_ID%%.*}" ;;
-            esac )
+        # (no case inside $( ): OpenBSD's ksh takes a pattern's ")" for the
+        # end of the command substitution)
+        _id=$( . /etc/os-release; echo "$ID" )
+        _ver=$( . /etc/os-release; echo "$VERSION_ID" )
+        if [ "$_id" = arch ]; then pk_name=arch; else pk_name="$_id-${_ver%%.*}"; fi
     fi
     if [ -n "$pk_name" ] && [ -f "linux/packages/$pk_name.sh" ]; then
         . "./linux/packages/$pk_name.sh"
@@ -100,8 +107,16 @@ scan_missing() {
     return 0
 }
 
-# php_cli: whether PHP's command line is here
-php_cli() { command -v php >/dev/null 2>&1; }
+# php_cli: whether PHP's command line is here; sets php_bin (OpenBSD names
+# it after its branch, php-8.3)
+php_bin=php
+php_cli() {
+    for php_bin in php php-8.3; do
+        command -v "$php_bin" >/dev/null 2>&1 && return 0
+    done
+    php_bin=php
+    return 1
+}
 
 # web_missing CONFIG: what the web interface needs that is missing, by this
 # version's admin/configtest.php run with PHP's command line on CONFIG; in
@@ -113,11 +128,24 @@ web_missing() {
     cp php/admin/configtest.php "$tmp/web-check/admin/"
     cp php/encrypt.php "$tmp/web-check/"
     cp "$1" "$tmp/web-check/config.php"
-    ( cd "$tmp/web-check/admin" && php configtest.php ) >"$tmp/web-check.html" 2>&1
+    # On OpenBSD the web interface runs chrooted in /var/www, where its
+    # include path names the copies of the PEAR modules and Smarty
+    # (openbsd/scripts/web-packages.sh): PHP's command line is given the
+    # same copies, by their paths outside the chroot.
+    _ip=
+    if [ "$OS" = openbsd ]; then
+        _pd=$(pear config-get php_dir 2>/dev/null)
+        [ -d "$_pd" ] || _pd=/usr/local/share/pear
+        _ip="-d include_path=.:/var/www$_pd:/var/www/maia-php"
+    fi
+    # shellcheck disable=SC2086
+    ( cd "$tmp/web-check/admin" && "$php_bin" $_ip configtest.php ) >"$tmp/web-check.html" 2>&1
     {
         # a PHP error stops it: that is missing too
         grep -i -e 'Fatal error' -e 'Uncaught' "$tmp/web-check.html" | head -n 1 | sed 's/<[^>]*>//g'
-        tr -d '\n' <"$tmp/web-check.html" | sed 's#</tr>#\n#g' | grep '<b>FAILED</b>' \
+        # (one row a line: awk's "\n", as OpenBSD's sed has none in a
+        # replacement)
+        tr -d '\n' <"$tmp/web-check.html" | awk '{ gsub(/<\/tr>/, "\n"); print }' | grep '<b>FAILED</b>' \
             | sed -e 's#<td bgcolor="\#CCCCCC">\([^<]*\)</td>#\1: #' -e 's/<[^>]*>//g' -e 's/FAILED: *//' \
                   -e 's/  */ /g' -e 's/\. .*/./' \
             | grep -v -e '^File Permissions:' -e '^HTMLPurifier cache:'
@@ -134,6 +162,11 @@ web_restart() {
         echo php-fpm >>"$tmp/web-servers-running"
         while read -r _s; do
             service "$_s" status >/dev/null 2>&1 && { service "$_s" restart || warn "$_s did not restart"; }
+        done <"$tmp/web-servers-running"
+    elif [ "$OS" = openbsd ]; then
+        echo php83_fpm >>"$tmp/web-servers-running"
+        while read -r _s; do
+            rcctl check "$_s" >/dev/null 2>&1 && { rcctl restart "$_s" || warn "$_s did not restart"; }
         done <"$tmp/web-servers-running"
     else
         systemctl list-units --type=service --state=running --no-legend 'php*-fpm*' 2>/dev/null \

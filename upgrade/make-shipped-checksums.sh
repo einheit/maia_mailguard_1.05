@@ -2,7 +2,8 @@
 # make-shipped-checksums.sh: writes upgrade/shipped-checksums.txt, the
 # SHA-256 of every version of the files an upgrade replaces only when they
 # are as shipped: the mail templates, the web interface's themes, maiad's
-# systemd unit and FreeBSD rc script, and the SpamAssassin files Maia brings.
+# systemd unit and FreeBSD and OpenBSD rc scripts, and the SpamAssassin files
+# Maia brings.
 #
 # maia-upgrade.sh compares each of these files on a host with the list. A
 # file whose checksum is listed for it is one Maia shipped, unchanged, so the
@@ -23,7 +24,7 @@ list=upgrade/shipped-checksums.txt
 
 # The files, as paths in the source tree. A folder stands for every file in it.
 paths="maia_templates php/themes linux/extras/maiad.service freebsd/etc/maiad.rc
-files/clamav.cf files/sanesecurity.cf"
+openbsd/etc/maiad.rc files/clamav.cf files/sanesecurity.cf"
 
 if [ "$(git rev-parse --is-shallow-repository 2>/dev/null)" = true ]; then
     echo "the history is shallow: fetch all of it first (git fetch --unshallow)" >&2
