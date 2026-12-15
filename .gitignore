@@ -2,3 +2,4 @@
 push-to-master.sh
 pull-from-master.sh
 commit.txt
+install.log

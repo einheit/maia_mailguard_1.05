@@ -440,12 +440,32 @@
 
 
     # Returns the version number of the named module, or undef if the module
-    # is not installed.
+    # is not installed. The version is read from the module's file, as
+    # ExtUtils::MakeMaker reads it, without loading the module: loading some
+    # starts processes (forks starts a helper, which in a FreeBSD jail can
+    # outlive the check, and the check then waits for it for ever). Only a
+    # module whose file has no version line is loaded to ask it.
     sub get_module_version($) {
         my($module) = @_;
+        my $version;
 
-        my $version = `$^X -m$module -e 'print \$${module}::VERSION' 2>/dev/null`;
-        $version =~ s/^\s*(.*?)\s*$/$1/;
+        (my $file = $module) =~ s{::}{/}g;
+        foreach my $dir (@INC) {
+            next if (ref($dir) || !-f "$dir/$file.pm");
+            eval {
+                local $SIG{__WARN__} = sub {};
+                require ExtUtils::MakeMaker;
+                # (a string: for qv() it is a version object, which can not
+                # be compared with '')
+                my $parsed = MM->parse_version("$dir/$file.pm");
+                $version = "$parsed" if (defined($parsed));
+            };
+            last;
+        }
+        if (!defined($version) || $version eq '' || $version eq 'undef') {
+            $version = `$^X -m$module -e 'print \$${module}::VERSION' 2>/dev/null </dev/null`;
+        }
+        $version =~ s/^\s*(.*?)\s*$/$1/ if (defined($version));
         return ($version || undef);
     }
 

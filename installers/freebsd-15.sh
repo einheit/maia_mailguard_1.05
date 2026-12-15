@@ -16,6 +16,10 @@ fi
 DBG=0
 
 stage "Maia Mailguard: the installer for FreeBSD 15"
+
+# Maia installed here already: upgraded instead (see docs/upgrade.txt)
+upgrade_if_installed
+
 echo "This install script is for FreeBSD 15 and a mysql DB"
 echo "if using postgresql or other DB, you'll need to manually"
 echo "edit the maia/maiad config files & the php config file"
@@ -58,21 +62,9 @@ if [ $DBG != "0" ]; then
   read junk
 fi
 
-stage "Installing the Perl modules and SpamAssassin"
-pkg install -y p5-Template-Toolkit p5-Archive-Zip \
-  p5-BerkeleyDB p5-Convert-TNEF p5-Convert-UUlib \
-  p5-Crypt-Blowfish p5-Crypt-OpenSSL-RSA p5-DBI p5-DBD-mysql p5-DBD-Pg \
-  p5-Data-Dumper-Concise p5-Data-UUID p5-DateTime \
-  p5-Digest-SHA1 p5-GeoIP2 p5-IO-Multiplex \
-  p5-IO-Socket-INET6 p5-IO-Socket-SSL p5-IP-Country \
-  p5-LWP-Protocol-https p5-Locale-gettext \
-  p5-MIME-Base64 p5-MIME-Tools p5-Mail-DKIM p5-Mail-SPF \
-  p5-NetAddr-IP p5-Net-SSLeay p5-Net-Server p5-NetAddr-IP \
-  p5-Net-CIDR-Lite p5-Net-DNS p5-forks p5-Unix-Syslog \
-  p5-Text-CSV spamassassin razor-agents p5-App-cpanminus
-
-  # needed for maiadbtool
-  cpanm Net/LDAP/LDIF.pm
+# the Perl modules, SpamAssassin, maiad's helper programs and ClamAV
+. "./${OS}/scripts/scanner-packages.sh"
+install_scanner_packages
 
 
 stage "Setting up the vscan account, maiad and its scripts"
@@ -108,19 +100,6 @@ mkdir -p /usr/local/etc/maia-mailguard/
 cp maia.conf /usr/local/etc/maia-mailguard/maia.conf 
 cp maiad.conf /usr/local/etc/maia-mailguard/maiad.conf
 cp ${OS}/etc/maiad.rc /usr/local/etc/rc.d/maiad
-
-stage "Installing maiad's helper programs"
-# maiad helpers
-pkg install -y arc arj lha lzop nomarch rar unrar \
- unarj zoo unzoo cabextract ripole rpm2cpio
-# 7-Zip: maiad unpacks 7z, xz, lzma, zst and ISO files with it ($sevenzip)
-pkg install -y 7-zip || warn "7-Zip not found"
-
-stage "Installing ClamAV"
-# clamav anti virus 
-pkg install -y clamav
-freshclam
-sigtool -V
 
 # install mysql server if called for -
 DBINST=`grep DB_INSTALL installer.tmpl | wc -l`
@@ -178,37 +157,8 @@ pkg install -y apache24
 mkdir -p /usr/local/www/maia-mailguard
 cp -r php/* /usr/local/www/maia-mailguard
 
-pkg install -y php83 php83-bcmath php83-ctype php83-gd php83-iconv \
-  php83-imap php83-mbstring php83-mysqli php83-pdo php83-pdo_mysql \
-  php83-pdo_pgsql php83-pdo_sqlite php83-pear php83-pear-Auth_SASL \
-  php83-pear-Mail php83-pear-Mail_Mime php83-pear-Mail_mimeDecode \
-  php83-pear-Math_BigInteger php83-pear-Net_IMAP php83-pear-Net_POP3 \
-  php83-pear-Net_SMTP php83-pear-Net_Socket php83-pear-Numbers_Roman \
-  php83-pear-Numbers_Words php83-pear-Pager \
-  php83-pgsql php83-posix php83-session php83-simplexml php83-sockets \
-  php83-sqlite3 php83-tokenizer php83-xml php83-zlib smarty3-php83
-
-# mcrypt, in a pkg call of its own: pkg installs nothing when one name of
-# a list is missing, and a missing mcrypt must not leave PHP uninstalled.
-# FreeBSD renamed the package from php83-pecl-mcrypt to php83-mcrypt in
-# November 2026; package sets from before that still have the old name.
-pkg install -y php83-mcrypt || pkg install -y php83-pecl-mcrypt || \
-  warn "no mcrypt package found: Maia runs without it"
-
-# link Smarty
-ln -s /usr/local/share/smarty3-php83/ /usr/local/share/php/Smarty
-
-# pear fixes -
-pear channel-update pear.php.net
-pear install Log-1.13.3
-
-fixup-Mail_mimeDecode.sh
-supply-mcrypt.sh /usr/local/share/pear
-
-# htmlpurifier -
-tar -C /var -xf files/htmlpurifier-4.18.0.tar.gz
-ln -s /var/htmlpurifier-4.18.0 /var/htmlpurifier
-chown -R root:wheel /var/htmlpurifier*
+. "./${OS}/scripts/web-packages.sh"
+install_web_packages
 
 stage "Preparing the web interface's folders"
 

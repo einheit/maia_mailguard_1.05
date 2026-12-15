@@ -1,42 +1,90 @@
 #!/bin/sh
+# install: finds the installer in installers/ for this system and runs it.
+# What it shows is kept in install.log too. When Maia is installed on this
+# host already, the installer upgrades it instead (upgrade/maia-upgrade.sh,
+# see docs/upgrade.txt).
+#
+#   ./install       runs the installer for this system
+#   ./install -n    only says which installer that is
+#
+# The installer is installers/ID.sh or installers/ID-VERSION.sh, from ID and
+# the major version in /etc/os-release (debian-13.sh, freebsd-15.sh,
+# arch.sh), or from uname on a system without that file. An unattended
+# install (MAIA_INSTALL_UNATTENDED=1, with installer.tmpl) goes through it
+# the same way.
 
-DBG=0
-DEF=0
+cd "$(dirname "$0")" || exit 1
 
-# get os
+case "${1:-}" in
+-n) only_say=1 ;;
+"") only_say=0 ;;
+*) echo "usage: ./install [-n]" >&2; exit 2 ;;
+esac
 
-OS=`uname | tr [A-Z] [a-z]`
-
-if [ $OS == 'openbsd' ]; then
-  echo "copy & paste the following command to begin the install:"
-  echo
-  echo " sh installers/${OS}.sh | tee install.log 2>&1"
-  echo
-  exit 0
-fi
-
+# this system
+id=; ver=; name=
 if [ -r /etc/os-release ]; then
-  . /etc/os-release
-#  echo "OS: " $ID
-  VER=`echo $VERSION | awk '{print $1 }' | awk -F\. '{ print $1 }'`
-#  echo "Version: " $VER
-
-    if [ -f installers/${ID}.sh ]; then
-	echo "copy & paste the following command to begin the install:"
-	echo
-	echo " sh installers/${ID}.sh | tee install.log 2>&1"
-	echo
-    elif [ -f installers/${ID}-${VER}.sh ]; then
-	echo "copy & paste the following command to begin the install:"
-	echo
-	echo " sh installers/${ID}-${VER}.sh | tee install.log 2>&1"
-	echo
-    else 
-	echo "$ID version $VER detected, but specific installer not found"
-	echo "You can try the installer that seems most closely related to this OS"
-	echo "(scripts in the installers directory)"
-    fi
-else 
-    echo "OS detection did not provide unambiguous results."
-    echo "refer to the docs directory for manual install procedures"
+    id=$(. /etc/os-release; echo "${ID:-}")
+    ver=$(. /etc/os-release; echo "${VERSION_ID:-}")
+    name=$(. /etc/os-release; echo "${PRETTY_NAME:-}")
 fi
+if [ -z "$id" ]; then
+    id=$(uname -s | tr '[:upper:]' '[:lower:]')
+    ver=$(uname -r)
+fi
+major=${ver%%[.-]*}
+[ -n "$name" ] || name="$id $ver"
+
+installer=
+for f in "installers/$id.sh" "installers/$id-$major.sh"; do
+    if [ -n "$id" ] && [ -f "$f" ]; then
+        installer=$f
+        break
+    fi
+done
+
+if [ -z "$installer" ]; then
+    echo "There is no installer here for this system, $name."
+    others=$(ls installers/"$id"-*.sh 2>/dev/null)
+    if [ -n "$id" ] && [ -n "$others" ]; then
+        echo "There are installers for other versions of it:"
+        for f in $others; do echo "  $f"; done
+        echo "The nearest may work, run by hand: sh installers/NAME.sh"
+    else
+        echo "installers/ has the ones there are, and docs/ the manual install"
+        echo "procedures."
+    fi
+    exit 1
+fi
+
+if [ "$only_say" = 1 ]; then
+    echo "This system is $name. Its installer is $installer:"
+    echo
+    echo "  sh $installer"
+    exit 0
+fi
+
+echo "This system is $name: running $installer"
+echo "(all it shows is kept in install.log too)"
+echo
+
+# The installer reads from the terminal as it would on its own; what it
+# shows goes through tee, so it keeps its colours only when told to
+# (MAIA_COLOR), and they are taken out of install.log afterwards. Its exit
+# status is kept in a file, as the pipe would lose it. Ctrl-C stops the
+# installer; this script carries on to tidy the log.
+if [ -t 1 ] && [ -z "${NO_COLOR:-}" ]; then
+    MAIA_COLOR=1
+    export MAIA_COLOR
+fi
+work=$(mktemp -d) || exit 1
+trap ':' INT
+{ sh "$installer" 2>&1; echo $? >"$work/status"; } | tee "$work/log"
+trap - INT
+status=$(cat "$work/status" 2>/dev/null)
+esc=$(printf '\033')
+sed "s/$esc\[[0-9;]*m//g" "$work/log" >install.log
+rm -rf "$work"
+echo
+echo "install.log has what the installer showed."
+exit "${status:-130}"

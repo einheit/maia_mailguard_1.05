@@ -1,0 +1,517 @@
+Upgrading Maia Mailguard 1.05
+=============================
+
+To upgrade a host that has Maia Mailguard 1.05, run the installer for its
+system from the top of the new source tree, as for an install:
+
+  bash installers/debian-12.sh          (FreeBSD: sh installers/freebsd-15.sh)
+
+The installer finds Maia installed already and upgrades it instead of
+installing over it. It goes no further than the upgrade: the questions of
+an install are not asked, and only what this version needs that is missing
+here is installed (see "What this version needs"). The upgrade can also be
+run by itself, the same way:
+
+  sh upgrade/maia-upgrade.sh
+
+Maia 1.0.4 installed from the FreeBSD package (security/maia) is upgraded
+the same way, with more to it: see "From the FreeBSD package" below. So is
+a Linux install laid out as before 1.05: see "From a Linux install from
+before 1.05".
+
+
+What it does
+------------
+
+1. It finds what the host has, and upgrades only that:
+
+   - the scanner: maiad and its configuration, maiad.conf;
+   - the scripts and the mail templates, with maia.conf;
+   - the web interface, with config.php.
+
+   It shows what the host does with them, its roles, and the database it
+   uses, and each role can be corrected before anything happens: see
+   "Roles" below.
+
+2. It finds what this version needs that is missing here, to install it
+   first, as this system's installer installs it: see "What this version
+   needs" below.
+
+3. If the host has maia.conf, it asks maiadbtool.pl --check-layout whether
+   the database has the current layout. If it does not, the upgrade stops,
+   shows what upgrading the layout takes, and asks whether to do it as part
+   of the upgrade, after a dump of the database into the backup folder
+   (when this host has mysqldump, mariadb-dump or pg_dump). The layout is
+   shared by every host using the database: stop maiad, the web interface
+   and the Maia scripts on the other hosts first, and upgrade them too. If
+   the layout is not upgraded, nothing else is.
+
+4. It says what it will do, and asks before doing it.
+
+5. It installs what is missing, and copies everything it replaces to a new
+   folder, /var/backups/maia-upgrade-<date>-<time>.
+
+6. It replaces:
+
+   - maiad (stopped while that happens, and started again where the host
+     scans mail);
+   - the scripts;
+   - the web interface's code, and a config.php from before 1.05 (see "A
+     web interface from before 1.05").
+
+   A Linux install from before maiad moved to /usr/local/sbin/maiad gets it
+   there, and its old place, /var/lib/maia/maiad, becomes a link to it.
+
+   The configuration files, maiad.conf, maia.conf and config.php, are never
+   changed (but for a config.php from before 1.05, which is converted).
+   Where this version's defaults differ, this version's file goes beside
+   each as <file>.pkgnew, with the host's own database, host name and web
+   address settings already in it, so that the two differ only where the
+   defaults do.
+
+   The mail templates, the web interface's themes, maiad's systemd unit or
+   FreeBSD rc script, and the SpamAssassin files Maia brings (clamav.cf and
+   sanesecurity.cf) are replaced only when they are as Maia shipped them:
+   their checksum is one of those in upgrade/shipped-checksums.txt. One
+   that was changed on this host is kept, and this version's goes beside it
+   as <file>.pkgnew.
+
+   For every .pkgnew, the difference from the file in use is saved under
+   diffs/ in the backup folder. Merge what you want of the .pkgnew into the
+   file, then delete the .pkgnew.
+
+   The daemon account maiad.conf names, and its home, stay as they are.
+
+7. It starts maiad, if the host scans mail, and checks that it answers,
+   runs configtest.pl, which reports anything this version needs that is
+   not installed (it is stopped after 45 seconds, should it not finish: it
+   takes a few seconds), and sums up: what was replaced and added, which
+   files were kept with a .pkgnew beside them, and files of the web interface
+   this version does not have (left where they are).
+
+Running the upgrade again changes nothing more: it says the host has this
+version, and lists the .pkgnew files still waiting to be merged.
+
+
+Roles
+-----
+
+Every upgrade opens with what the host does for Maia:
+
+  scan  maiad scans mail here: it is set to start at boot, or runs
+  web   a web server here serves the web interface's folder
+  cron  cron runs the Maia scripts here
+  mx    Postfix here hands mail to maiad (its content_filter)
+
+For instance:
+
+  scan  in use     maiad, /etc/maia/maiad.conf: set to start at boot, and running
+  web   in use     /var/www/html/maia: apache2 serves it (/etc/apache2/sites-enabled/000-default.conf)
+  cron  dormant    the scripts, /var/lib/maia/scripts: cron does not run them
+  mx    yes        Postfix hands mail to maiad at 127.0.0.1:10024 (content_filter in main.cf)
+  The database is MySQL or MariaDB on localhost, as /etc/maia/maia.conf says.
+
+web is found in the configuration of the web servers set to start or
+running here (Apache, nginx, lighttpd): a DocumentRoot, root or Alias that
+is the folder or a folder above it, or a link to the folder in one of them.
+cron is found in /etc/crontab, the cron.d folders, the users' crontabs and
+the scripts in /etc/cron.hourly, daily and weekly. mx is shown for
+information: the upgrade never changes Postfix. Nor does it install,
+upgrade or remove a database server: the database is named so that it is
+clear which one the host uses.
+
+A part of Maia that is here but not in use is dormant: a maiad that is not
+set to start and does not run, scripts cron does not run, a web folder no
+web server serves. It is upgraded all the same, but not started.
+
+If what was found is not right, type the roles the host has at the prompt
+(for instance: scan cron, or none), and it is shown again. scan decides
+whether maiad is set to start at boot, and started after the upgrade: given
+to a host whose maiad is dormant, maiad is set to start and started; taken
+from one whose maiad runs, maiad is stopped and no longer set to start. web
+decides what is done with a web interface from before 1.05 (see below).
+cron changes nothing the upgrade does, beyond counting as a use of the
+FreeBSD package (see below): cron jobs are never added or removed
+(docs/cronjob.txt has the ones to set up). A role can only be given for a
+part that is here.
+
+When Postfix hands mail to maiad on this host and maiad will not run, the
+upgrade says so: mail waits in Postfix's queue until a maiad answers.
+
+On a Linux install from before 1.05, where its files are is confirmed first
+(see below), and the roles after that.
+
+
+What this version needs
+-----------------------
+
+What this version needs that is missing here is installed first, the way
+the installer for this system installs it, and the upgrade lists it before
+it asks:
+
+- for maiad and the scripts (scan or cron), what this version's
+  configtest.pl reports as required and not installed, or too old, and a
+  Perl module maiadbtool.pl can not load;
+- for the web interface (web), what this version's admin/configtest.php
+  reports as failed, run with PHP's command line on the config.php the web
+  interface will have.
+
+The installers' package lines are kept apart for this: on Linux in
+linux/packages/<installer>.sh (install_scanner_packages,
+install_web_packages), which the installer reads too, and on FreeBSD in
+freebsd/scripts/scanner-packages.sh and web-packages.sh. Run by an
+installer, the upgrade uses that installer's; run by itself, the one for
+the system /etc/os-release names. On Debian and Ubuntu, apt update comes
+first, as in the installer; on Debian 13 the web interface's lines add the
+packages.sury.org repository for PHP's extras, as the installer does.
+Installing can upgrade packages already installed. After PHP modules are
+installed, the web servers that run here, and PHP-FPM, are restarted.
+
+Nothing is installed for a dormant part (see "Roles"): it is only
+replaced. On FreeBSD, the web interface's packages are PHP 8.3's: on a host
+with another PHP version they are not installed, since pkg would replace
+that PHP.
+
+Where this system has no installer, or a package can not be installed,
+what is missing is listed. Then an install from before 1.05 stops, having
+changed nothing, if maiad or the scripts need it; the web interface is left
+as it is; and on a 1.05 host maiad and the scripts are upgraded all the
+same, with configtest.pl listing what is missing at the end.
+
+Without PHP's command line, the upgrade offers to install the web
+interface's packages, which bring it (unattended, it does). Declined, the
+rest is upgraded and the web interface left as it is: run the upgrade again
+once PHP's command line is installed, or leave it so if this host does not
+serve the web interface. The checks use PHP's command line, which may not
+have the same modules as the web server's PHP: the web interface's
+admin/configtest.php page shows what the web server's PHP has.
+
+
+A web interface from before 1.05
+--------------------------------
+
+A web interface whose config.php is from before 1.05 connects to the
+database with a PEAR DB string ("mysqli://user:password@tcp(host)/maia");
+this version connects with PDO. Its config.php is converted by
+upgrade/convert-config.php:
+
+- $maia_sql_dsn becomes the PDO string ("mysql:host=...;dbname=..."), and
+  the account and password in the old one become $maia_dbuser and
+  $maia_dbuser_pass. Every form PEAR DB read is converted: a host and port
+  (tcp(host:port), or host:port), a socket (unix(...)), PostgreSQL
+  (pgsql://), an account and password encoded as in a URL (%40 for @). No
+  charset is added: the old connection had none, so text reads as before.
+- Every other setting of the old file takes the place of this version's,
+  as it was written there, over several lines if it took several; so does
+  a call such as date_default_timezone_set().
+- What the old file has that this version's template does not is added at
+  the end, under a comment, as it was written. A $smarty_path that points
+  at a Smarty older than 3 (Maia 1.0's), or at none, is added commented out:
+  this version needs Smarty 3 or later.
+- This version's new settings keep their values.
+
+The conversion is made in a temporary folder, and the web interface's
+needs are checked with it and it connects to the database before anything
+of the web interface changes. What can not be converted, or does not
+connect, leaves the web interface as it is.
+
+- One in use (web) is upgraded:
+  - on a Linux install from before 1.05, the old folder moves to the backup
+    folder, and this version is installed at the same place, in a new
+    folder with the old one's owner and mode. Only its dotfiles (.htaccess
+    and the like) come across; the rest stays in the backup folder: the
+    old themes this version does not have are listed, and the other files
+    in web-not-carried.txt there. The themes' compiled folders get the
+    owner and mode the old ones had;
+  - from the FreeBSD package, this version goes where 1.05 has it,
+    /usr/local/www/maia-mailguard, and /usr/local/www/maia becomes a link
+    to it, so that the web server serves it where it served the old one;
+  - on a 1.05 host whose config.php is still the older kind, the folder
+    stays, its config.php is replaced by the converted one, and its code is
+    upgraded as usual.
+  The old config.php is in the backup folder, with the difference
+  (diffs/.../config.php.converted.diff) and what the conversion did
+  (config.php-conversion.txt). Like any config.php, the converted one gets
+  this version's beside it as .pkgnew where its settings differ from this
+  version's defaults.
+- An unused one (web is not a role of the host) is old code, with the
+  database password in its config.php, in a folder a web server could
+  serve. The upgrade asks whether to leave it where it is, which is what
+  Enter does, to move it to the backup folder, from which rollback.sh would
+  put it back, or to upgrade it all the same, as one in use.
+
+A web interface left as it is somewhere else than where 1.05 has it is
+recorded (upgrade-web-left, in /etc/maia or /usr/local/etc/maia-mailguard),
+so that running the upgrade again finds it, and finishes it.
+
+
+From the FreeBSD package
+------------------------
+
+On FreeBSD, the upgrade also upgrades Maia 1.0.4 installed from the maia
+package (maia-1.0.4_*). The port and the package no longer exist: they were
+removed from the ports tree, so the package can not be installed again from
+a repository, and pkg upgrade does not update Maia. From then on Maia is
+updated from its source tree, by this upgrade. The upgrade says all this,
+and what follows, before it asks.
+
+Its roles are found as for 1.05 (see "Roles"), in the package's places.
+When web is one of them, that is, a web server here serves the package's
+web interface (/usr/local/www/maia), it is upgraded as "A web interface
+from before 1.05" says; if it can not be, the upgrade stops and changes
+nothing, since removing the package removes the web interface too. A host
+that has none of the roles is left alone. They can be corrected, if what
+was found is not right.
+
+Before it asks, it checks what pkg would do with the package lines it is
+going to run, with pkg's dry run (pkg install -n):
+
+- If pkg would remove a package, it stops and lists it, having changed
+  nothing. The maia package itself is the exception: the upgrade removes it
+  anyway, and saves it before anything is installed.
+- If pkg install would not go on with a package locked (pkg lock), it
+  lists it: a locked package that the package line asks for by name, or
+  that pkg would have to change, makes pkg install refuse the whole line.
+  The upgrade offers to unlock it for the install and lock it again right
+  after, at the version it has then; or it stops, having changed nothing. Unattended, a line UPGRADE_UNLOCK in installer.tmpl allows the
+  unlocking; without it the upgrade stops. rollback.sh locks such packages
+  again too, should the upgrade stop half way; it does not take them back
+  to their earlier versions.
+
+The maia package is kept locked while the packages are installed: locked
+already, it stays so; otherwise the upgrade locks it, once it is saved.
+pkg then leaves it alone, and the old maiad keeps running until the upgrade
+removes the package itself. Unlocked, pkg could remove it on its own: its
+port is gone, and a package that is not in the repository is what pkg
+removes when it can not install everything next to what is installed. A
+maia package that still depends on an old PostgreSQL client that is not
+installed any more (pkg upgrade can leave it so, when the package is
+locked) went that way on one host: pkg upgraded p5-DBD-Pg, planned to
+install the old client along with it, found once it had downloaded it that
+it clashed with the client installed (postgresql15-client with
+postgresql18-client), and removed the maia package instead. Its dry run
+does not show that: only once it has downloaded the packages does pkg
+compare their files with those installed. The announcement names what the
+package depends on that is not installed. Should pkg have to change the
+locked maia package all the same, it is unlocked, and pkg may remove it;
+the upgrade carries on from the saved package then. It also compares the
+packages installed before and after each package line, and names any that
+pkg removed besides maia (they are listed in packages-removed.txt in the
+backup folder).
+
+Then, besides what an upgrade of 1.05 does:
+
+- It saves the package in the backup folder with pkg create, copies its
+  folders there, and marks the packages the maia package depends on
+  (Postfix, ClamAV and SpamAssassin among them) as wanted with pkg set -A 0,
+  so that pkg autoremove does not remove them once the maia package is
+  gone (a locked one is unlocked for that, and locked again). All this
+  comes before anything is installed.
+- It installs the packages this version of maiad and its scripts need
+  (freebsd/scripts/scanner-packages.sh, as the installers do), which can
+  upgrade packages already installed. Both database drivers are among them;
+  no database server is. Just before, it checks again what pkg would do.
+- It unlocks the package and removes it with pkg delete, unless pkg
+  install has. The
+  package's own deinstall step
+  deletes the configuration files and mail templates that are as shipped;
+  everything is in the backup folder first. Its message about removing the
+  vscan account by hand does not apply: maiad still runs as vscan.
+- It moves the configuration from /usr/local/etc/maia to
+  /usr/local/etc/maia-mailguard, as it is, with .pkgnew files beside it as
+  above. A mail template changed on the host (unlike its .dist copy) is
+  kept; the others are this version's. The .bak and .dist files stay in the
+  backup folder.
+- It leaves links at the old places, so that paths in the configuration and
+  cron jobs keep working:
+
+    /usr/local/etc/maia   -> /usr/local/etc/maia-mailguard
+    /usr/local/share/maia -> /usr/local/share/maia-mailguard
+
+- What the package left of its web interface is removed (it is in the
+  backup folder): an unused one goes, and one in use is replaced by this
+  version's, as above.
+
+maiad's place, its rc script's name, the vscan account and /var/maiad stay
+as they are; so does maiad_enable in rc.conf, unless the scan role was
+corrected.
+
+Where the host scans mail, the new maiad is started on the configuration
+the package's had. If it does not answer, the upgrade offers to put the
+package back at once, with rollback.sh (unattended, it does so without
+asking).
+
+When pkg has removed the maia package before the upgrade (pkg install or
+pkg upgrade can, as above), /usr/local/etc/maia still has its
+configuration: the deinstall step only deletes what is as shipped. The
+upgrade then carries on from what the package left, as it would after
+removing the package itself: maiad_enable in rc.conf says whether the host
+scans mail, the mail templates left are kept, and the configuration moves
+as above. There is no package to save, and rollback.sh can not put it
+back; pkg autoremove may then offer to remove packages maiad uses, as it no
+longer knows which the maia package needed, so check its list.
+
+
+From a Linux install from before 1.05
+-------------------------------------
+
+On Linux, the upgrade also upgrades an install of Maia from before 1.05
+(1.0.x, 1.04x), laid out by hand as the documentation of its time said,
+for instance:
+
+  /usr/local/sbin/amavisd-maia   the daemon (or maiad)
+  /etc/amavisd.conf              its configuration (or /etc/maiad.conf)
+  /etc/maia.conf                 the scripts' configuration
+  /var/amavisd/maia/scripts      the scripts
+  /var/amavisd/maia/templates    the mail templates
+  amavisd.service, or /etc/init.d/amavisd, which starts the daemon
+
+No two of these installs need be alike, so the upgrade first looks for each
+of these paths: in the service that starts the daemon, in maia.conf's
+$script_dir and $template_dir, and in the usual places. It shows what it
+found, and each path is kept, corrected or left out (-) before anything
+happens. To see what it finds without changing anything:
+
+  sh upgrade/maia-upgrade.sh --find
+
+What this version needs that is missing is installed first (see "What
+this version needs"); where this system has no installer, the upgrade
+lists it and stops, having changed nothing: install it, then run the
+upgrade again.
+
+Besides what an upgrade of 1.05 does, it then:
+
+- moves the daemon's configuration and maia.conf, as they are, to
+  /etc/maia/maiad.conf and /etc/maia/maia.conf, with .pkgnew files beside
+  them; and the mail templates to /var/lib/maia/templates, where one that
+  is not as Maia shipped it is kept, with this version's as .pkgnew;
+- installs this version's maiad as /usr/local/sbin/maiad, and the scripts
+  in /var/lib/maia/scripts;
+- leaves a link at each old place (the old daemon's too), so that paths in
+  the configuration, cron jobs and other scripts keep working;
+- stops and disables the old service, and installs maiad.service instead,
+  enabled where the host scans mail. When maiad.conf has maiad run as
+  another account than maia, or keeps its pid file elsewhere, a drop-in,
+  /etc/systemd/system/maiad.service.d/from-earlier-maia.conf, says so.
+  Where no service started the old daemon, it scans mail if it is running
+  (its pid file says so), and is stopped.
+
+The daemon account and its home stay what the configuration says.
+
+Its web interface is from before 1.05: see "A web interface from before
+1.05" above.
+
+Where the host scans mail, the new maiad is started on the configuration
+the old one had. If it does not answer, the upgrade offers to put the old
+install back at once, with rollback.sh (unattended, it does so without
+asking), which also enables the old service again.
+
+
+Undoing it
+----------
+
+The backup folder has rollback.sh, which removes the files the upgrade
+added, puts back every file it replaced, installs the saved maia package
+again if it was removed (pkg add), and locks it if it was locked (and the
+packages the upgrade unlocked for pkg install), and
+starts what ran before: maiad, or the old service of an install from before
+1.05:
+
+  sh /var/backups/maia-upgrade-<date>-<time>/rollback.sh
+
+It also puts back a web interface from before 1.05 that the upgrade moved
+to the backup folder or upgraded (the old folder, or the old config.php),
+and sets maiad to start at boot or not, as it was. The packages the upgrade
+installed stay.
+
+When the upgrade stops before it is done, once it has changed something
+(an error, or Ctrl-C), it writes rollback.sh too, and says so.
+
+It does not touch the database. If the layout was upgraded, the dump in the
+same folder (database.sql or database.pgdump) is the way back.
+
+
+Unattended
+----------
+
+With MAIA_INSTALL_UNATTENDED=1 (see linux-unattended-install.txt and
+freebsd-unattended-install.txt) nothing is asked. installer.tmpl, in the
+directory the installer is run from, must then have a line
+
+  UPGRADE
+
+for the upgrade to happen, and also a line
+
+  UPGRADE_DB
+
+when the database's layout needs upgrading (the dump is made if the host
+has the program for it), and a line
+
+  UPGRADE_PACKAGE
+
+to upgrade from the FreeBSD package, which removes it. A line
+
+  UPGRADE_UNLOCK
+
+lets it unlock the locked packages pkg install would have to change, and
+lock them again afterwards; without it, the upgrade stops on them having
+changed nothing.
+
+The roles found are used, unless a line ROLES= gives them, as typed at the
+prompt (mx can be named, and changes nothing):
+
+  ROLES=scan cron
+
+A ROLES= line that names no role, or one the host has no part for, stops
+the upgrade having changed nothing; ROLES=none is for none. An unused web
+interface from before 1.05 is left where it is, unless there is a line
+
+  OLD_WEB=move
+
+to move it to the backup folder, or
+
+  OLD_WEB=upgrade
+
+to upgrade it. What this version needs that is missing is installed, and
+PHP's command line with the web interface's packages, if it is missing.
+
+For a Linux install from before 1.05, nothing is guessed: installer.tmpl
+gives each path, and one it does not give is none:
+
+  LEGACY_MAIAD=/usr/local/sbin/amavisd-maia
+  LEGACY_MAIAD_CONF=/etc/amavisd.conf
+  LEGACY_MAIA_CONF=/etc/maia.conf
+  LEGACY_SCRIPTS=/var/amavisd/maia/scripts
+  LEGACY_TEMPLATES=/var/amavisd/maia/templates
+  LEGACY_SERVICE=amavisd.service
+  LEGACY_WEB=/var/www/html/maia
+
+Without these lines the upgrade stops having changed nothing. The other
+lines of installer.tmpl are not needed for an upgrade.
+
+
+An install that stopped half way
+--------------------------------
+
+Running an installer again on a host where an install stopped half way now
+finds Maia there and upgrades what is there instead of installing. To
+install from the start, move the configuration away first (/etc/maia and
+/var/www/html/maia/config.php; on FreeBSD /usr/local/etc/maia-mailguard and
+/usr/local/www/maia-mailguard/config.php).
+
+
+For developers
+--------------
+
+upgrade/shipped-checksums.txt is made from the git history by
+upgrade/make-shipped-checksums.sh. A change to a mail template, a theme,
+maiad's systemd unit or rc script, or clamav.cf or sanesecurity.cf has to
+come with the list made again:
+
+  sh upgrade/make-shipped-checksums.sh
+
+With --check it changes nothing, and fails when the list is not current.
+
+The installers' package lines are in linux/packages/<installer>.sh and
+freebsd/scripts/{scanner,web}-packages.sh, which the installers and the
+upgrade both read: a package an installer needs goes there.
