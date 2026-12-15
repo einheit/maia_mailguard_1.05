@@ -111,6 +111,23 @@ openbsd)
     maiad_old=/var/lib/maia/maiad
     cfg_tpl=openbsd/cfg_tpl
     ;;
+netbsd)
+    # the Linux layout, and the Linux copies of maiad and the scripts,
+    # pointed at pkgsrc's Perl (installers/netbsd.sh, docs/netbsd-install.txt)
+    conf_dir=/etc/maia
+    scripts_dir=/var/lib/maia/scripts
+    templates_dir=/var/lib/maia/templates
+    web_dir=/var/www/maia
+    service_src=netbsd/etc/maiad.rc
+    service_file=/etc/rc.d/maiad
+    sa_dir=/usr/pkg/etc/spamassassin
+    maiad_src=linux/maiad
+    maiad_old=/var/lib/maia/maiad
+    cfg_tpl=netbsd/cfg_tpl
+    # pkgsrc's programs, Perl among them
+    PATH=/usr/pkg/sbin:/usr/pkg/bin:$PATH
+    export PATH
+    ;;
 *)
     fail "no upgrade for $OS"
     exit 1
@@ -118,7 +135,7 @@ openbsd)
 esac
 maiad_bin=/usr/local/sbin/maiad
 scripts_src=${OS}/maia_scripts
-[ "$OS" = openbsd ] && scripts_src=linux/maia_scripts
+{ [ "$OS" = openbsd ] || [ "$OS" = netbsd ]; } && scripts_src=linux/maia_scripts
 
 # A web interface's config.php from before 1.05, which connects to the
 # database with a PEAR DB string ("mysql://user:password@...") in
@@ -179,7 +196,7 @@ fi
 # ---------------------------------------------------------------- helpers
 
 # A file's owner and mode, to give the file that replaces it.
-if [ "$OS" = freebsd ] || [ "$OS" = openbsd ]; then
+if [ "$OS" = freebsd ] || [ "$OS" = openbsd ] || [ "$OS" = netbsd ]; then
     owner_of() { stat -f '%u:%g' "$1"; }
     mode_of()  { stat -f '%Lp' "$1"; }
     user_of()  { stat -f '%Su' "$1"; }
@@ -191,6 +208,9 @@ fi
 sha256_of() {
     if command -v sha256sum >/dev/null 2>&1; then
         sha256sum "$1" | cut -d ' ' -f 1
+    elif [ "$OS" = netbsd ]; then
+        # (NetBSD's cksum names its output; Perl's Digest::SHA does not)
+        perl -MDigest::SHA -e 'print Digest::SHA->new(256)->addfile($ARGV[0])->hexdigest, "\n"' "$1"
     else
         sha256 -q "$1"
     fi
@@ -212,6 +232,11 @@ maiad_running() {
         service maiad onestatus >/dev/null 2>&1
     elif [ "$OS" = openbsd ]; then
         rcctl check maiad >/dev/null 2>&1
+    elif [ "$OS" = netbsd ]; then
+        # (by its pid file: rc.subr's status says nothing useful for a
+        # maiad not set to start)
+        _pid=$(cat /var/run/maia/maiad.pid 2>/dev/null)
+        [ -n "$_pid" ] && kill -0 "$_pid" 2>/dev/null
     else
         systemctl -q is-active maiad 2>/dev/null
     fi
@@ -220,6 +245,7 @@ maiad_stop() {
     case "$OS" in
     freebsd) service maiad onestop ;;
     openbsd) rcctl stop maiad ;;
+    netbsd) /etc/rc.d/maiad forcestop ;;
     *) systemctl stop maiad ;;
     esac
 }
@@ -235,6 +261,8 @@ maiad_enabled() {
         service maiad enabled >/dev/null 2>&1
     elif [ "$OS" = openbsd ]; then
         rcctl ls on 2>/dev/null | grep -q -x maiad
+    elif [ "$OS" = netbsd ]; then
+        ( . /etc/rc.subr; load_rc_config maiad; checkyesno maiad ) >/dev/null 2>&1
     else
         systemctl -q is-enabled maiad 2>/dev/null
     fi
@@ -243,6 +271,7 @@ maiad_start() {
     case "$OS" in
     freebsd) service maiad onestart ;;
     openbsd) rcctl start maiad ;;
+    netbsd) /etc/rc.d/maiad forcestart ;;
     *) systemctl start maiad ;;
     esac
 }
@@ -260,6 +289,13 @@ start_again() {
         maiad_start
     fi
 }
+# netbsd_rc_conf NAME VALUE: NAME=VALUE in NetBSD's /etc/rc.conf, in place of
+# any line that sets it there already; with no VALUE, the line goes
+netbsd_rc_conf() {
+    grep -v "^$1=" /etc/rc.conf >"$tmp/rc.conf"
+    [ -n "${2:-}" ] && echo "$1=$2" >>"$tmp/rc.conf"
+    cat "$tmp/rc.conf" >/etc/rc.conf
+}
 # maiad_set_boot YES|NO: whether maiad starts at boot. On FreeBSD it is set
 # in /etc/rc.conf, and what that said is kept for rollback.sh.
 rc_conf_before=; enable_change=
@@ -270,6 +306,9 @@ maiad_set_boot() {
         sysrc -f /etc/rc.conf maiad_enable="$1" >/dev/null
     elif [ "$OS" = openbsd ]; then
         if [ "$1" = YES ]; then rcctl enable maiad; else rcctl disable maiad; fi
+    elif [ "$OS" = netbsd ]; then
+        rc_conf_before=$(sed -n 's/^maiad=//p' /etc/rc.conf | tail -n 1)
+        netbsd_rc_conf maiad "$1"
     elif [ "$1" = YES ]; then
         systemctl -q enable maiad
     else
@@ -423,6 +462,13 @@ rollback_start() {
     disablelinux)  echo 'systemctl enable maiad' ;;
     enableopenbsd)  echo 'rcctl disable maiad' ;;
     disableopenbsd) echo 'rcctl enable maiad' ;;
+    *netbsd)
+        if [ -n "$enable_change" ]; then
+            echo "grep -v '^maiad=' /etc/rc.conf >/etc/rc.conf.rollback"
+            [ -n "$rc_conf_before" ] && echo "echo 'maiad=$rc_conf_before' >>/etc/rc.conf.rollback"
+            echo 'cat /etc/rc.conf.rollback >/etc/rc.conf && rm -f /etc/rc.conf.rollback'
+        fi
+        ;;
     *freebsd)
         if [ -n "$enable_change" ] && [ -n "$rc_conf_before" ]; then
             echo "sysrc -f /etc/rc.conf maiad_enable=$rc_conf_before"
@@ -435,6 +481,7 @@ rollback_start() {
         case "$OS" in
         freebsd) echo 'service maiad onestart' ;;
         openbsd) echo 'rcctl start maiad' ;;
+        netbsd) echo '/etc/rc.d/maiad forcestart' ;;
         *) echo 'systemctl start maiad' ;;
         esac
     fi
@@ -450,6 +497,7 @@ write_rollback() {
     case "$OS" in
     freebsd) maiad_stop_line='service maiad onestop 2>/dev/null' ;;
     openbsd) maiad_stop_line='rcctl stop maiad 2>/dev/null' ;;
+    netbsd) maiad_stop_line='/etc/rc.d/maiad forcestop 2>/dev/null' ;;
     *) maiad_stop_line='systemctl stop maiad 2>/dev/null' ;;
     esac
     cat >"$backup/rollback.sh" <<ROLLBACK
@@ -527,6 +575,18 @@ on_exit() {
 }
 trap on_exit EXIT
 trap 'echo; fail "interrupted"; exit 130' INT TERM
+
+# On NetBSD, maiad and the scripts are installed from copies pointed at
+# pkgsrc's Perl (netbsd/scripts/pkgsrc-perl.sh), as the installer installs
+# them: those are what a host has, and what runs here before the upgrade.
+if [ "$OS" = netbsd ]; then
+    mkdir -p "$tmp/pkgsrc-perl/scripts"
+    cp -p "$maiad_src" "$tmp/pkgsrc-perl/maiad"
+    cp -p "$scripts_src"/* "$tmp/pkgsrc-perl/scripts/"
+    sh netbsd/scripts/pkgsrc-perl.sh "$tmp/pkgsrc-perl/maiad" "$tmp/pkgsrc-perl/scripts"/*
+    maiad_src=$tmp/pkgsrc-perl/maiad
+    scripts_src=$tmp/pkgsrc-perl/scripts
+fi
 
 # --find: what the upgrade would take a Linux install from before 1.05 to
 # be, before asking
@@ -739,7 +799,7 @@ convert_now() {
         cp "$conv_from/config.php" "$tmp/config.php.new"
         echo "its config.php connects as this version does already: it is kept as it is" >"$tmp/convert.log"
         web_cfg=$tmp/config.php.new
-    elif php upgrade/convert-config.php "$cfg_tpl/config.php.tmpl" "$conv_from/config.php" \
+    elif "$php_bin" upgrade/convert-config.php "$cfg_tpl/config.php.tmpl" "$conv_from/config.php" \
             >"$tmp/config.php.new" 2>"$tmp/convert.log"; then
         web_cfg=$tmp/config.php.new
     else
@@ -899,8 +959,8 @@ if [ -s "$tmp/scan-missing" ] || [ -s "$tmp/web-missing" ] || [ "$need_php" = 1 
     sed 's/^/  the web interface: /' "$tmp/web-missing"
     [ "$need_php" = 1 ] && echo "  PHP's command line, for the upgrade to check the web interface with"
     if [ "$need_scan" = 1 ] || [ "$need_web" = 1 ]; then
-        if [ "$OS" = freebsd ] || [ "$OS" = openbsd ]; then
-            echo "It is installed first, as $( [ "$OS" = freebsd ] && echo 'the FreeBSD installers install' || echo 'installers/openbsd.sh installs') it"
+        if [ "$OS" = freebsd ] || [ "$OS" = openbsd ] || [ "$OS" = netbsd ]; then
+            echo "It is installed first, as $( [ "$OS" = freebsd ] && echo 'the FreeBSD installers install' || echo "installers/$OS.sh installs") it"
             echo "($( [ "$need_scan" = 1 ] && echo "$OS/scripts/scanner-packages.sh")$( [ "$need_scan$need_web" = 11 ] && echo ', ')$( [ "$need_web" = 1 ] && echo "$OS/scripts/web-packages.sh"))."
         else
             echo "It is installed first, as installers/$pk_name.sh installs it (linux/packages/$pk_name.sh:"
@@ -1051,7 +1111,7 @@ if [ "$web_check" = 1 ] && [ -z "$web_hold" ]; then
             fi
         fi
         if [ -z "$web_hold" ] && [ -n "$conv_from" ]; then
-            if php upgrade/convert-config.php --check "$web_cfg" 2>"$tmp/check.log"; then
+            if "$php_bin" upgrade/convert-config.php --check "$web_cfg" 2>"$tmp/check.log"; then
                 ok "$(cat "$tmp/check.log")"
             else
                 web_hold="its converted config.php does not connect to the database: $(sed 's/^convert-config.php: //' "$tmp/check.log")"
@@ -1357,7 +1417,7 @@ if [ "$has_scripts" = 1 ] && [ -n "$daemon_user" ]; then
     # that waits for ever, as one did in a FreeBSD jail, must not hold
     # the upgrade up at its end)
     ct=0
-    if [ "$OS" = freebsd ]; then
+    if [ "$OS" = freebsd ] || [ "$OS" = netbsd ]; then
         timeout 45 su -m "$daemon_user" -c "$scripts_dir/configtest.pl" </dev/null >"$tmp/configtest" 2>&1 || ct=$?
     else
         timeout 45 su -s /bin/sh "$daemon_user" -c "$scripts_dir/configtest.pl" </dev/null >"$tmp/configtest" 2>&1 || ct=$?
@@ -1365,11 +1425,14 @@ if [ "$has_scripts" = 1 ] && [ -n "$daemon_user" ]; then
     if [ "$ct" = 124 ]; then
         warn "configtest.pl did not finish in 45 seconds, so it was stopped: run"
         warn "$scripts_dir/configtest.pl to see where it waits"
-    elif grep -q -i -e 'FAILED' -e 'NOT INSTALLED' -e 'not found' "$tmp/configtest"; then
+    elif grep -i -e 'FAILED' -e 'NOT INSTALLED' -e 'not found' "$tmp/configtest" | grep -v -i 'optional' | grep -q .; then
         grep -i -e 'FAILED' -e 'NOT INSTALLED' -e 'not found' -e 'WARN' "$tmp/configtest" | sed 's/^/  /'
         warn "configtest.pl reports the problems above; $scripts_dir/configtest.pl shows all it checks"
     else
         ok "configtest.pl has nothing to complain about"
+        # (a module only an optional feature needs is no problem: said, but
+        # not as one)
+        grep -i 'NOT INSTALLED' "$tmp/configtest" | grep -i 'optional' | sed 's/^/  (optional) /'
     fi
 fi
 

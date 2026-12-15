@@ -40,6 +40,17 @@ web_servers() {
             apache2) echo "$s|/etc/apache2" ;;
             esac
         done
+    elif [ "$OS" = netbsd ]; then
+        # pkgsrc's servers, set to start in rc.conf or running
+        for s in apache nginx lighttpd; do
+            [ -f "/etc/rc.d/$s" ] || continue
+            ( . /etc/rc.subr; load_rc_config "$s"; checkyesno "$s" ) >/dev/null 2>&1 \
+                || "/etc/rc.d/$s" forcestatus >/dev/null 2>&1 || continue
+            case "$s" in
+            apache) echo "$s|/usr/pkg/etc/httpd" ;;
+            *) echo "$s|/usr/pkg/etc/$s" ;;
+            esac
+        done
     elif [ "$OS" = freebsd ]; then
         for s in apache24 nginx lighttpd; do
             service "$s" enabled >/dev/null 2>&1 || service "$s" onestatus >/dev/null 2>&1 || continue
