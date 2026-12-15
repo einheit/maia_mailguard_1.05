@@ -37,10 +37,10 @@ packages_find() {
         fi
         return 0
     fi
-    if [ "$OS" = openbsd ]; then
-        pk_name=openbsd
-        . "./openbsd/scripts/scanner-packages.sh"
-        . "./openbsd/scripts/web-packages.sh"
+    if [ "$OS" = openbsd ] || [ "$OS" = netbsd ]; then
+        pk_name=$OS
+        . "./$OS/scripts/scanner-packages.sh"
+        . "./$OS/scripts/web-packages.sh"
         pk_scan=1; pk_web=1
         return 0
     fi
@@ -108,10 +108,10 @@ scan_missing() {
 }
 
 # php_cli: whether PHP's command line is here; sets php_bin (OpenBSD names
-# it after its branch, php-8.3)
+# it after its branch, php-8.3, and pkgsrc after its version, php83)
 php_bin=php
 php_cli() {
-    for php_bin in php php-8.3; do
+    for php_bin in php php-8.3 php83; do
         command -v "$php_bin" >/dev/null 2>&1 && return 0
     done
     php_bin=php
@@ -167,6 +167,12 @@ web_restart() {
         echo php83_fpm >>"$tmp/web-servers-running"
         while read -r _s; do
             rcctl check "$_s" >/dev/null 2>&1 && { rcctl restart "$_s" || warn "$_s did not restart"; }
+        done <"$tmp/web-servers-running"
+    elif [ "$OS" = netbsd ]; then
+        echo php_fpm83 >>"$tmp/web-servers-running"
+        while read -r _s; do
+            [ -f "/etc/rc.d/$_s" ] && "/etc/rc.d/$_s" status >/dev/null 2>&1 \
+                && { "/etc/rc.d/$_s" restart || warn "$_s did not restart"; }
         done <"$tmp/web-servers-running"
     else
         systemctl list-units --type=service --state=running --no-legend 'php*-fpm*' 2>/dev/null \
