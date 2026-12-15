@@ -6,6 +6,7 @@ That said, users are not required to use the web interface, and many choose not 
 
 Maia Mailguard 1.0.5 has been confirmed working on the following platforms:
 
+<<<<<<< Updated upstream
 * Alma Linux 9,10 ([notes](docs/README-rhel-family.txt))
 * Arch 2025.12.01 ([notes](docs/README-arch.txt))
 * Centos 10 ([notes](docs/README-rhel-family.txt))
@@ -19,6 +20,19 @@ Maia Mailguard 1.0.5 has been confirmed working on the following platforms:
 * Ubuntu 24.04 ([notes](docs/README-ubuntu.txt))
 
 Each platform's notes say where Maia's files go on that system, which accounts and services it uses, how the web interface is served, and what is particular to it.
+=======
+* Alma Linux 9,10
+* Arch 2025.12.01
+* Centos 10
+* Debian 11,12,13
+* Fedora 42
+* FreeBSD 14 and 15
+* OpenBSD 7.9 and 8.0
+* NetBSD 10 and 11
+* RHEL 9,10
+* Rocky Linux 9,10
+* Ubuntu 24.04
+>>>>>>> Stashed changes
 
 To install Maia as superuser:
  
