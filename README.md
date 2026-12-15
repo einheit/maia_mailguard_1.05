@@ -24,9 +24,9 @@ To install Maia as superuser:
 
  $ ./install
 
- ...and follow the prompts
+ ...and follow the prompts. ./install finds the installer for your system in installers/ and runs it; what it shows is kept in install.log too. ./install -n only says which installer that is.
 
-To upgrade a host that has Maia 1.05 already, Maia 1.0.4 from the FreeBSD package, or a Linux install from before 1.05, run its installer from the newer source tree in the same way: it finds the install and upgrades it, keeping configuration files and the templates and themes changed on the host. See docs/upgrade.txt.
+To upgrade a host that has Maia 1.05 already, Maia 1.0.4 from the FreeBSD package, or a Linux install from before 1.05, run ./install from the newer source tree in the same way: its installer finds the install and upgrades it, keeping configuration files and the templates and themes changed on the host. See docs/upgrade.txt.
 
 ![maia login page](https://github.com/einheit/maia-screenshots/blob/master/maia_105_login.png "maia login page")
 
@@ -52,7 +52,7 @@ Compatibility with php 7 was tested and confirmed working with Debian 11.
 
 Maia is flexible and scalable. It can be deployed in a number of configurations - everything in a single container, VM or physical machine, or dividing it up into MTAs, maiad/spamassasin servers, clamav servers, database servers, and web servers.
 
-To get started, run "./install" and the script will try to detect the OS and offer the best option for installing on your system. 
+To get started, run "./install" and the script will try to detect the OS and run the installer for your system. 
 
 The install scripts are simple-minded sequences of shell commands which save time and effort, and they work fairly well. The installer could fail to detect a supported OS, which, in and of itself is not a show stopper, as the install scripts are merely a convenience. It's safe to say that some or all maia components should be able to run on any Unix-like OS.
 

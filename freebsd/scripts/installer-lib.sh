@@ -14,9 +14,10 @@ UNATTENDED=${MAIA_INSTALL_UNATTENDED:-0}
 
 # Colours, on a terminal only: not when the output goes to a file or a pipe,
 # not in an unattended install, and not with NO_COLOR set (https://no-color.org)
-# or TERM=dumb.
-if [ -t 1 ] && [ "$UNATTENDED" != "1" ] && [ -z "${NO_COLOR:-}" ] \
-   && [ -n "${TERM:-}" ] && [ "${TERM:-}" != "dumb" ]; then
+# or TERM=dumb. ./install sets MAIA_COLOR=1 when it shows the output on a
+# terminal while it also keeps it in install.log (with the colours taken out).
+if { [ -t 1 ] || [ "${MAIA_COLOR:-}" = 1 ]; } && [ "$UNATTENDED" != "1" ] \
+   && [ -z "${NO_COLOR:-}" ] && [ -n "${TERM:-}" ] && [ "${TERM:-}" != "dumb" ]; then
   c_bold=$(printf '\033[1m')
   c_stage=$(printf '\033[1;36m')
   c_ok=$(printf '\033[1;32m')
