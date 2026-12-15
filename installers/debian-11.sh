@@ -14,6 +14,10 @@ fi
 . "./${OS}/scripts/installer-lib.sh"
 
 stage "Maia Mailguard: the installer for Debian 11"
+
+# Maia installed here already: upgraded instead (see docs/upgrade.txt)
+upgrade_if_installed
+
 warn "Debian 11 reached the end of its long-term support on 31 August 2026."
 warn "Debian's mirrors no longer serve all of its packages, so this installer"
 warn "may fail. Debian 12 or 13 is recommended."

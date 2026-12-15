@@ -14,6 +14,10 @@ fi
 . "./${OS}/scripts/installer-lib.sh"
 
 stage "Maia Mailguard: the installer for Debian 13, web interface only"
+
+# Maia installed here already: upgraded instead (see docs/upgrade.txt)
+upgrade_if_installed
+
 echo "This installer is for Debian 13 Trixie web portal"
 echo 
 echo "Be sure the system is up to date before running this script!"

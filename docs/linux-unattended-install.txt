@@ -65,6 +65,11 @@ What is different
 
 Without MAIA_INSTALL_UNATTENDED=1 the installers behave as before.
 
+On a host that has Maia already, the installer upgrades it instead of
+installing (see upgrade.txt). Unattended, it does so only when installer.tmpl
+has a line UPGRADE (and UPGRADE_DB, when the database's layout needs
+upgrading too); otherwise it stops having changed nothing.
+
 The same mode exists for FreeBSD: see freebsd-unattended-install.txt.
 
 Colours

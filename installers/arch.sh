@@ -14,6 +14,10 @@ fi
 . "./${OS}/scripts/installer-lib.sh"
 
 stage "Maia Mailguard: the installer for Arch Linux"
+
+# Maia installed here already: upgraded instead (see docs/upgrade.txt)
+upgrade_if_installed
+
 echo "This install script is for arch Linux and mysql DB"
 echo "if using postgresql or other DB, you need to manually"
 echo "edit configs in /etc/maia/ and ~www/maia/config.php"

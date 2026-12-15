@@ -76,3 +76,13 @@ needs_attention() {
   ask "Press Enter to go on anyway, or Ctrl-C to stop:"
   read junk
 }
+
+# upgrade_if_installed: when Maia is installed on this host already, it is
+# upgraded instead of installed over (upgrade/maia-upgrade.sh, see
+# docs/upgrade.txt), and the installer ends there.
+upgrade_if_installed() {
+  if sh ./upgrade/maia-upgrade.sh --installed; then
+    sh ./upgrade/maia-upgrade.sh
+    exit $?
+  fi
+}

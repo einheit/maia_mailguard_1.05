@@ -1,0 +1,611 @@
+#!/bin/sh
+# maia-upgrade.sh: upgrades the Maia Mailguard 1.05 install on this host to
+# the version in this source tree. See docs/upgrade.txt.
+#
+# The installers run it when they find Maia installed already, instead of
+# installing over it. It can also be run by itself, as root, from the top of
+# the source tree:
+#
+#   sh upgrade/maia-upgrade.sh              upgrade, after asking
+#   sh upgrade/maia-upgrade.sh --installed  only say whether Maia is installed
+#                                           here: exit 0 if it is, 1 if not
+#
+# What it does, in this order:
+#
+#   1. finds what this host has: the scanner (maiad), the web interface, the
+#      scripts (and whether cron runs them);
+#   2. asks maiadbtool.pl whether the database has the current layout, and
+#      if it has not, stops and offers to upgrade it, with a dump first;
+#   3. says what it will do, and asks;
+#   4. copies everything it replaces to a dated folder in /var/backups, with
+#      a rollback.sh that puts it back;
+#   5. replaces maiad, the scripts and the web interface's code. The
+#      configuration files are never changed: where this version's defaults
+#      differ, its version goes beside them as <file>.pkgnew. The mail
+#      templates, themes, maiad's service file and Maia's SpamAssassin files
+#      are replaced only when they are as Maia shipped them
+#      (upgrade/shipped-checksums.txt); one changed on this host is kept,
+#      with this version beside it as .pkgnew and the difference saved;
+#   6. starts maiad again, checks that it answers, runs configtest.pl and
+#      sums up.
+#
+# Packages are not installed or updated; configtest.pl reports anything this
+# version needs that is missing. The daemon account and its home stay as
+# they are.
+#
+# Unattended (MAIA_INSTALL_UNATTENDED=1): nothing is asked. installer.tmpl
+# has to have a line UPGRADE, and a line UPGRADE_DB too when the database
+# layout needs upgrading; without them the upgrade stops having changed
+# nothing.
+set -u
+
+OS=$(uname | tr '[:upper:]' '[:lower:]')
+if [ ! -f "${OS}/scripts/installer-lib.sh" ] || [ ! -f upgrade/shipped-checksums.txt ]; then
+    echo "Run this from the top of the Maia source tree." >&2
+    exit 1
+fi
+. "./${OS}/scripts/installer-lib.sh"
+
+# Where a 1.05 install has its files, and where they come from in the tree.
+case "$OS" in
+linux)
+    conf_dir=/etc/maia
+    scripts_dir=/var/lib/maia/scripts
+    templates_dir=/var/lib/maia/templates
+    web_dir=/var/www/html/maia
+    service_src=linux/extras/maiad.service
+    service_file=/etc/systemd/system/maiad.service
+    sa_dir=/etc/mail/spamassassin
+    maiad_src=linux/maiad
+    # maiad's place before it moved to /usr/local/sbin; now a link there
+    maiad_old=/var/lib/maia/maiad
+    cfg_tpl=linux/cfg_tpl
+    ;;
+freebsd)
+    conf_dir=/usr/local/etc/maia-mailguard
+    scripts_dir=/usr/local/share/maia-mailguard/scripts
+    templates_dir=/usr/local/etc/maia-mailguard/templates
+    web_dir=/usr/local/www/maia-mailguard
+    service_src=freebsd/etc/maiad.rc
+    service_file=/usr/local/etc/rc.d/maiad
+    sa_dir=/usr/local/etc/mail/spamassassin
+    maiad_src=freebsd/sbin/maiad
+    maiad_old=
+    cfg_tpl=freebsd/cfg_template
+    ;;
+*)
+    fail "no upgrade for $OS"
+    exit 1
+    ;;
+esac
+maiad_bin=/usr/local/sbin/maiad
+scripts_src=${OS}/maia_scripts
+
+# What this host has.
+has_scanner=0; has_web=0; has_scripts=0; has_cron=0
+if [ -f "$conf_dir/maiad.conf" ] && { [ -e "$maiad_bin" ] || { [ -n "$maiad_old" ] && [ -e "$maiad_old" ]; }; }; then
+    has_scanner=1
+fi
+[ -f "$web_dir/config.php" ] && has_web=1
+[ -d "$scripts_dir" ] && [ -f "$conf_dir/maia.conf" ] && has_scripts=1
+
+# Maia 1.0.4 from the FreeBSD package (security/maia) keeps its files
+# elsewhere; upgrading it is not done here yet.
+old_package=0
+if [ "$OS" = freebsd ]; then
+    # (pkg -N: without asking to install pkg itself on a system that lacks it)
+    if [ -f /usr/local/etc/maia/maiad.conf ] || { pkg -N >/dev/null 2>&1 && pkg info -e maia; }; then
+        old_package=1
+    fi
+fi
+
+installed=0
+[ $((has_scanner + has_web + has_scripts + old_package)) -gt 0 ] && installed=1
+
+if [ "${1:-}" = --installed ]; then
+    [ "$installed" = 1 ]
+    exit $?
+fi
+
+# ---------------------------------------------------------------- helpers
+
+# A file's owner and mode, to give the file that replaces it.
+if [ "$OS" = freebsd ]; then
+    owner_of() { stat -f '%u:%g' "$1"; }
+    mode_of()  { stat -f '%Lp' "$1"; }
+    user_of()  { stat -f '%Su' "$1"; }
+else
+    owner_of() { stat -c '%u:%g' "$1"; }
+    mode_of()  { stat -c '%a' "$1"; }
+    user_of()  { stat -c '%U' "$1"; }
+fi
+sha256_of() {
+    if command -v sha256sum >/dev/null 2>&1; then
+        sha256sum "$1" | cut -d ' ' -f 1
+    else
+        sha256 -q "$1"
+    fi
+}
+# confirm QUESTION: ask, and succeed on an answer starting with y or Y.
+confirm() {
+    ask "$1"
+    read -r answer || answer=
+    case "$answer" in [yY]*) return 0 ;; *) return 1 ;; esac
+}
+in_tmpl() { [ -f installer.tmpl ] && grep -q "^$1\$" installer.tmpl; }
+# setting FILE NAME: a scalar setting in a Perl configuration file.
+setting() {
+    sed -n "s/^[[:space:]]*\\\$$2[[:space:]]*=[[:space:]]*['\"]\\{0,1\\}\\([^'\";]*\\)['\"]\\{0,1\\}[[:space:]]*;.*/\\1/p" "$1" | tail -n 1
+}
+# Is maiad running? Is it running now that it was started?
+maiad_running() {
+    if [ "$OS" = freebsd ]; then
+        service maiad onestatus >/dev/null 2>&1
+    else
+        systemctl -q is-active maiad 2>/dev/null
+    fi
+}
+maiad_stop() {
+    if [ "$OS" = freebsd ]; then service maiad onestop; else systemctl stop maiad; fi
+}
+# Is maiad set to start at boot?
+maiad_enabled() {
+    if [ "$OS" = freebsd ]; then
+        service maiad enabled >/dev/null 2>&1
+    else
+        systemctl -q is-enabled maiad 2>/dev/null
+    fi
+}
+maiad_start() {
+    if [ "$OS" = freebsd ]; then service maiad onestart; else systemctl start maiad; fi
+}
+# maiad_answers PORT: maiad greets on its port within 90 seconds.
+maiad_answers() {
+    perl -MIO::Socket::INET -e '
+        my ($port) = @ARGV;
+        for (1 .. 90) {
+            my $s = IO::Socket::INET->new(PeerAddr => "127.0.0.1", PeerPort => $port, Timeout => 5);
+            if ($s) {
+                my $greeting = <$s>;
+                print $s "QUIT\r\n";
+                exit 0 if defined $greeting && $greeting =~ /^220/;
+            }
+            sleep 1;
+        }
+        exit 1;' "$1"
+}
+
+# Everything an upgrade changes is recorded in the backup folder, made when
+# the first change is: the files replaced (copied under files/), the files
+# that are new, and the .pkgnew files and the differences saved for them.
+backup=/var/backups/maia-upgrade-$(date +%Y%m%d-%H%M%S)
+backup_made=0
+make_backup() {
+    [ "$backup_made" = 1 ] && return 0
+    mkdir -p "$backup/files" "$backup/diffs" || { fail "could not make $backup"; exit 1; }
+    chmod 700 "$backup"
+    : >"$backup/replaced.txt"; : >"$backup/new.txt"; : >"$backup/kept.txt"
+    backup_made=1
+}
+# keep_copy FILE: copy FILE, as it is, to the backup folder.
+keep_copy() {
+    make_backup
+    mkdir -p "$backup/files$(dirname "$1")"
+    cp -Pp "$1" "$backup/files$1"
+}
+# make_dirs DIR: makes DIR and any folder above it that is missing, each with
+# the owner and mode of the one it is in, and records them as new.
+make_dirs() {
+    [ -d "$1" ] && return 0
+    make_dirs "$(dirname "$1")"
+    mkdir "$1" && chown "$(owner_of "$(dirname "$1")")" "$1" && chmod "$(mode_of "$(dirname "$1")")" "$1"
+    echo "$1" >>"$backup/new.txt"
+}
+# put SOURCE TARGET: TARGET gets SOURCE's content. An existing TARGET keeps its
+# owner and mode; a new one gets the owner of its folder and SOURCE's mode.
+put() {
+    if [ -e "$2" ] && [ ! -L "$2" ]; then
+        _owner=$(owner_of "$2"); _mode=$(mode_of "$2")
+    else
+        _dir=$(dirname "$2")
+        make_dirs "$_dir"
+        _owner=$(owner_of "$_dir"); _mode=$(mode_of "$1")
+    fi
+    cp "$1" "$2.maia-upgrade.$$" && chown "$_owner" "$2.maia-upgrade.$$" \
+        && chmod "$_mode" "$2.maia-upgrade.$$" && mv -f "$2.maia-upgrade.$$" "$2"
+}
+count_replaced=0; count_new=0; count_kept=0; count_pkgnew=0
+# program SOURCE TARGET: code; replaced when it differs.
+program() {
+    if [ ! -e "$2" ]; then
+        make_backup
+        put "$1" "$2" && echo "$2" >>"$backup/new.txt"
+        count_new=$((count_new + 1))
+    elif ! cmp -s "$1" "$2"; then
+        keep_copy "$2"
+        put "$1" "$2" && echo "$2" >>"$backup/replaced.txt"
+        count_replaced=$((count_replaced + 1))
+    fi
+}
+# pkgnew SOURCE TARGET: TARGET is kept; SOURCE goes beside it as TARGET.pkgnew,
+# unless that is there already, and the difference is saved.
+pkgnew() {
+    if [ -f "$2.pkgnew" ] && cmp -s "$1" "$2.pkgnew"; then
+        echo "$2" >>"$tmp/pending"
+        return 0
+    fi
+    make_backup
+    [ -e "$2.pkgnew" ] && keep_copy "$2.pkgnew" && echo "$2.pkgnew" >>"$backup/replaced.txt"
+    [ -e "$2.pkgnew" ] || echo "$2.pkgnew" >>"$backup/new.txt"
+    _owner=$(owner_of "$2"); _mode=$(mode_of "$2")
+    cp "$1" "$2.pkgnew" && chown "$_owner" "$2.pkgnew" && chmod "$_mode" "$2.pkgnew"
+    mkdir -p "$backup/diffs$(dirname "$2")"
+    diff -u "$2" "$2.pkgnew" >"$backup/diffs$2.diff"
+    echo "$2" >>"$backup/kept.txt"
+    count_pkgnew=$((count_pkgnew + 1))
+}
+# shipped SOURCE TARGET TREEPATH: replaced only when it is a version Maia
+# shipped as TREEPATH; one changed on this host is kept, with a .pkgnew.
+shipped() {
+    if [ ! -e "$2" ] || cmp -s "$1" "$2"; then
+        program "$1" "$2"
+    elif grep -q "^$(sha256_of "$2") $3\$" upgrade/shipped-checksums.txt; then
+        program "$1" "$2"
+    else
+        pkgnew "$1" "$2"
+        count_kept=$((count_kept + 1))
+    fi
+}
+# config TEMPLATE TARGET: this version of a configuration file, made for this
+# host, goes beside it as .pkgnew where it differs.
+config() {
+    [ -f "$2" ] || return 0
+    perl upgrade/merge-site-settings.pl "$1" "$2" >"$tmp/config" || return 1
+    cmp -s "$tmp/config" "$2" || pkgnew "$tmp/config" "$2"
+}
+
+tmp=$(mktemp -d) || exit 1
+trap 'rm -rf "$tmp"' EXIT
+
+# ------------------------------------------------------------ 1. what is here
+
+stage "Maia Mailguard is installed on this host already"
+if [ "$old_package" = 1 ]; then
+    fail "This is Maia 1.0.4, from the FreeBSD package (security/maia)."
+    fail "This version of the upgrade does not upgrade it yet: nothing was changed."
+    exit 1
+fi
+if [ "$(id -u)" != 0 ]; then
+    fail "the upgrade has to run as root"
+    exit 1
+fi
+
+daemon_user=
+if [ "$has_scanner" = 1 ]; then
+    daemon_user=$(setting "$conf_dir/maiad.conf" daemon_user)
+fi
+if [ -z "$daemon_user" ] && [ "$has_scripts" = 1 ]; then
+    daemon_user=$(user_of "$scripts_dir")
+fi
+if [ "$has_scripts" = 1 ]; then
+    if { [ -n "$daemon_user" ] && crontab -l -u "$daemon_user" 2>/dev/null; cat /etc/crontab /etc/cron.d/* 2>/dev/null; } \
+            | grep -v '^[[:space:]]*#' | grep -q "$scripts_dir"; then
+        has_cron=1
+    fi
+fi
+
+echo "It has:"
+[ "$has_scanner" = 1 ] && echo "  - the scanner, maiad ($conf_dir/maiad.conf), running as $daemon_user"
+[ "$has_scripts" = 1 ] && echo "  - the scripts ($scripts_dir)$( [ "$has_cron" = 1 ] && echo ', which cron runs')"
+[ "$has_web" = 1 ] && echo "  - the web interface ($web_dir)"
+echo "Only what it has is upgraded."
+
+if [ "$UNATTENDED" = 1 ] && ! in_tmpl UPGRADE; then
+    fail "unattended install, and installer.tmpl has no line UPGRADE: nothing was changed"
+    fail "add a line UPGRADE to installer.tmpl to upgrade this install (see docs/upgrade.txt)"
+    exit 1
+fi
+
+# ------------------------------------------------- 2. the database's layout
+
+upgrade_db=0; dump=0; dump_tool=
+if [ -f "$conf_dir/maia.conf" ] && [ -f "$scripts_src/maiadbtool.pl" ]; then
+    stage "Checking the database's layout"
+    perl "$scripts_src/maiadbtool.pl" --check-layout >"$tmp/layout" 2>&1
+    layout=$?
+    sed 's/^/  /' "$tmp/layout"
+    # 2 is the answer "can be upgraded" only with the report of what that
+    # takes: perl itself exits 2 when a module cannot be loaded
+    if [ "$layout" = 2 ] && ! grep -q 'upgrade-layout would make these changes' "$tmp/layout"; then
+        layout=1
+    fi
+    case "$layout" in
+    0)
+        ok "the database has the current layout"
+        ;;
+    2)
+        warn "The database's layout has to be upgraded for this version: above is what that takes."
+        echo "The layout upgrade (maiadbtool.pl --upgrade-layout) changes the database every"
+        echo "host using it shares. Stop maiad, the web interface and the Maia scripts on the"
+        echo "other hosts first, and upgrade them to this version too."
+        if [ "$UNATTENDED" = 1 ]; then
+            if ! in_tmpl UPGRADE_DB; then
+                fail "unattended install, and installer.tmpl has no line UPGRADE_DB: nothing was changed"
+                exit 1
+            fi
+        elif ! confirm "Upgrade the database's layout as part of this upgrade? (y/N)"; then
+            fail "the database's layout is not upgraded, so neither is anything else: nothing was changed"
+            exit 1
+        fi
+        upgrade_db=1
+        # a dump first, if this host has the program for it
+        driver=$(perl -e 'our $dsn; do $ARGV[0]; print $dsn =~ /^dbi:(\w+):/i ? lc($1) : ""' "$conf_dir/maia.conf")
+        case "$driver" in
+        mysql|mariadb) for t in mariadb-dump mysqldump; do command -v "$t" >/dev/null 2>&1 && { dump_tool=$t; break; }; done ;;
+        pg) command -v pg_dump >/dev/null 2>&1 && dump_tool=pg_dump ;;
+        esac
+        if [ -n "$dump_tool" ]; then
+            dump=1
+            if [ "$UNATTENDED" != 1 ]; then
+                ask "Save a dump of the database, made with $dump_tool, in the backup folder first? (Y/n)"
+                read -r answer || answer=
+                case "$answer" in [nN]*) dump=0 ;; esac
+            fi
+        else
+            warn "There is no ${driver:-database} dump program on this host: back the database up another way before going on."
+        fi
+        ;;
+    *)
+        if ! grep -q -i 'layout' "$tmp/layout" || grep -q 'FATAL ERROR' "$tmp/layout"; then
+            fail "maiadbtool.pl could not check the database (above): nothing was changed."
+        else
+            fail "The database's layout can not be upgraded to this version's (above): nothing was changed."
+        fi
+        exit 1
+        ;;
+    esac
+fi
+
+# --------------------------------------------------- 3. what will be done
+
+stage "What the upgrade does"
+echo "Maia on this host is upgraded to the version in this source tree:"
+[ "$has_scanner" = 1 ] && echo "  - maiad is replaced (and restarted, if it is running)"
+[ "$has_scripts" = 1 ] && echo "  - the scripts in $scripts_dir are replaced"
+[ "$has_web" = 1 ] && echo "  - the web interface's code in $web_dir is replaced"
+echo "  - configuration files are not changed: where this version's defaults differ,"
+echo "    its version goes beside them as <file>.pkgnew"
+echo "  - mail templates, themes, maiad's service file and Maia's SpamAssassin files are"
+echo "    replaced only where they are as Maia shipped them; changed ones are kept, with"
+echo "    this version beside them as .pkgnew"
+if [ "$upgrade_db" = 1 ]; then
+    [ "$dump" = 1 ] && echo "  - the database is dumped with $dump_tool, and its layout is upgraded" \
+        || echo "  - the database's layout is upgraded"
+fi
+echo "  - whatever is replaced is copied first to $backup,"
+echo "    where rollback.sh puts it back"
+[ -n "$daemon_user" ] && echo "  - the daemon account $daemon_user and its home stay as they are"
+echo "Packages are not installed or updated: configtest.pl, at the end, reports anything"
+echo "this version needs that is missing."
+if [ "$UNATTENDED" != 1 ] && ! confirm "Upgrade now? (y/N)"; then
+    fail "nothing was changed"
+    exit 1
+fi
+
+# ----------------------------------------------------------------- 4. do it
+
+# maiad is started again afterwards if it was running, or is set to start
+# at boot
+was_running=0
+if [ "$has_scanner" = 1 ]; then
+    if maiad_running; then
+        was_running=1
+        stage "Stopping maiad"
+        maiad_stop || warn "maiad did not stop cleanly"
+    elif maiad_enabled; then
+        was_running=1
+    fi
+fi
+
+if [ "$upgrade_db" = 1 ]; then
+    make_backup
+    if [ "$dump" = 1 ]; then
+        stage "Dumping the database"
+        perl -e '
+            our ($dsn, $username, $password); do $ARGV[0];
+            my ($driver, $rest) = $dsn =~ /^dbi:(\w+):(.*)$/i;
+            my %a;
+            if ($rest =~ /=/) {
+                %a = map { /^([^=]+)=(.*)$/ ? (lc($1), $2) : () } split(/;/, $rest);
+                $a{database} //= $a{dbname} // $a{db};
+            } else {
+                @a{qw(database host port)} = split(/:/, $rest);
+            }
+            # the values for the dump program, for the shell to read
+            for (["db", $a{database}], ["host", $a{host}], ["port", $a{port}],
+                 ["user", $username], ["pass", $password]) {
+                (my $v = $_->[1] // "") =~ s/\x27/\x27\\\x27\x27/g;
+                print "db_$_->[0]=\x27$v\x27\n";
+            }' "$conf_dir/maia.conf" >"$tmp/db"
+        . "$tmp/db"
+        case "$dump_tool" in
+        pg_dump)
+            PGPASSWORD=$db_pass pg_dump -Fc ${db_host:+-h "$db_host"} ${db_port:+-p "$db_port"} \
+                ${db_user:+-U "$db_user"} -f "$backup/database.pgdump" "$db_db"
+            ;;
+        *)
+            MYSQL_PWD=$db_pass "$dump_tool" --single-transaction ${db_host:+-h "$db_host"} \
+                ${db_port:+-P "$db_port"} ${db_user:+-u "$db_user"} "$db_db" >"$backup/database.sql"
+            ;;
+        esac
+        status=$?
+        chmod 600 "$backup"/database.* 2>/dev/null
+        if [ "$status" != 0 ]; then
+            fail "the dump failed (status $status): the database is left as it is"
+            [ "$was_running" = 1 ] && maiad_start
+            exit 1
+        fi
+        ok "dumped the database to $(ls "$backup"/database.*)"
+    fi
+    stage "Upgrading the database's layout"
+    if perl "$scripts_src/maiadbtool.pl" --upgrade-layout; then
+        ok "the database has the current layout"
+    else
+        fail "the layout upgrade stopped: see above. maiad, the scripts and the web interface were not changed."
+        [ "$was_running" = 1 ] && maiad_start
+        exit 1
+    fi
+fi
+
+if [ "$has_scanner" = 1 ]; then
+    stage "Upgrading maiad"
+    program "$maiad_src" "$maiad_bin"
+    # an install from before maiad moved to /usr/local/sbin has the program
+    # itself there; it becomes a link, as on a new install
+    if [ -n "$maiad_old" ] && [ -f "$maiad_old" ] && [ ! -L "$maiad_old" ]; then
+        keep_copy "$maiad_old"
+        rm -f "$maiad_old" && ln -s "$maiad_bin" "$maiad_old"
+        echo "$maiad_old" >>"$backup/replaced.txt"
+        count_replaced=$((count_replaced + 1))
+        ok "maiad is now in $maiad_bin; $maiad_old is a link to it"
+    fi
+    shipped "$service_src" "$service_file" "$service_src"
+    if [ -d "$sa_dir" ]; then
+        for f in files/clamav.cf files/sanesecurity.cf; do
+            shipped "$f" "$sa_dir/$(basename "$f")" "$f"
+        done
+    fi
+    [ "$OS" = linux ] && [ -e /usr/local/bin/check-maia-ports.sh ] \
+        && program linux/extras/check-maia-ports.sh /usr/local/bin/check-maia-ports.sh
+    config "$cfg_tpl/maiad.conf.tmpl" "$conf_dir/maiad.conf"
+fi
+
+if [ "$has_scripts" = 1 ]; then
+    stage "Upgrading the scripts and the mail templates"
+    for f in "$scripts_src"/*; do
+        [ -f "$f" ] && program "$f" "$scripts_dir/$(basename "$f")"
+    done
+    for f in maia_templates/*; do
+        [ -f "$f" ] && shipped "$f" "$templates_dir/$(basename "$f")" "$f"
+    done
+    config "$cfg_tpl/maia.conf.tmpl" "$conf_dir/maia.conf"
+fi
+
+if [ "$has_web" = 1 ]; then
+    stage "Upgrading the web interface"
+    ( cd php && find . -type f ) | sed 's|^\./||' | sort >"$tmp/web"
+    while read -r f; do
+        case "$f" in
+        themes/*) shipped "php/$f" "$web_dir/$f" "php/$f" ;;
+        *)        program "php/$f" "$web_dir/$f" ;;
+        esac
+    done <"$tmp/web"
+    # a theme new in this version gets the folder Smarty compiles it in,
+    # like the others; what the others have compiled is cleared
+    compiled=$(ls -d "$web_dir"/themes/*/compiled 2>/dev/null | head -n 1)
+    for theme in "$web_dir"/themes/*/; do
+        theme=${theme%/}
+        if [ ! -d "$theme/compiled" ] && [ -n "$compiled" ]; then
+            mkdir "$theme/compiled" && chown "$(owner_of "$compiled")" "$theme/compiled" \
+                && chmod "$(mode_of "$compiled")" "$theme/compiled"
+            make_backup; echo "$theme/compiled" >>"$backup/new.txt"
+        fi
+        [ -d "$theme/compiled" ] && find "$theme/compiled" -type f -delete
+    done
+    config "$cfg_tpl/config.php.tmpl" "$web_dir/config.php"
+    # files of the web interface this version does not have
+    ( cd "$web_dir" && find . -type f -name '*.php' ) | sed 's|^\./||' | sort >"$tmp/web-here"
+    comm -23 "$tmp/web-here" "$tmp/web" | grep -v -x -e config.php -e '.*\.pkgnew' >"$tmp/web-extra"
+fi
+
+if [ "$has_scanner" = 1 ] && [ "$OS" = linux ] && grep -q -x "$service_file" "$backup/replaced.txt" 2>/dev/null; then
+    systemctl daemon-reload
+fi
+
+# --------------------------------------------------- 5. start and check
+
+if [ "$was_running" = 1 ]; then
+    stage "Starting maiad"
+    maiad_start || fail "maiad did not start"
+fi
+
+answers=
+if [ "$has_scanner" = 1 ] && [ "$was_running" = 1 ]; then
+    port=$(setting "$conf_dir/maiad.conf" inet_socket_port)
+    if maiad_answers "${port:-10024}"; then
+        answers=ok
+        ok "maiad answers on port ${port:-10024}"
+    else
+        answers=no
+        fail "maiad does not answer on port ${port:-10024}"
+    fi
+fi
+
+if [ "$has_scripts" = 1 ] && [ -n "$daemon_user" ]; then
+    stage "configtest.pl"
+    if [ "$OS" = freebsd ]; then
+        su -m "$daemon_user" -c "$scripts_dir/configtest.pl" >"$tmp/configtest" 2>&1
+    else
+        su -s /bin/sh "$daemon_user" -c "$scripts_dir/configtest.pl" >"$tmp/configtest" 2>&1
+    fi
+    if grep -q -i -e 'FAILED' -e 'NOT INSTALLED' -e 'not found' "$tmp/configtest"; then
+        grep -i -e 'FAILED' -e 'NOT INSTALLED' -e 'not found' -e 'WARN' "$tmp/configtest" | sed 's/^/  /'
+        warn "configtest.pl reports the problems above; $scripts_dir/configtest.pl shows all it checks"
+    else
+        ok "configtest.pl has nothing to complain about"
+    fi
+fi
+
+# -------------------------------------------------------------- 6. sum up
+
+stage "The upgrade is done"
+if [ "$backup_made" = 0 ]; then
+    ok "nothing needed changing: this host already has this version"
+    if [ -s "$tmp/pending" ]; then
+        echo
+        warn "These are still waiting for their .pkgnew to be merged in:"
+        sed 's/^/  /' "$tmp/pending"
+    fi
+    [ "$answers" = no ] && exit 1
+    exit 0
+fi
+
+# rollback.sh: puts back what was replaced and removes what is new
+cat >"$backup/rollback.sh" <<ROLLBACK
+#!/bin/sh
+# Puts back what maia-upgrade.sh replaced on $(date '+%Y-%m-%d %H:%M'), and
+# removes what it added. Run as root. The database is not touched: to undo a
+# layout upgrade, restore the dump in this folder, if one was made.
+cd "\$(dirname "\$0")" || exit 1
+$( [ "$was_running" = 1 ] && { [ "$OS" = freebsd ] && echo 'service maiad onestop' || echo 'systemctl stop maiad'; } )
+( cd files && find . -type f -o -type l ) | sed 's|^\\./|/|' | while read -r f; do
+    rm -f "\$f"
+    cp -Pp "files\$f" "\$f"
+done
+while read -r f; do
+    if [ -d "\$f" ]; then rm -rf "\$f"; else rm -f "\$f"; fi
+done <new.txt
+$( [ "$OS" = linux ] && [ "$has_scanner" = 1 ] && echo 'systemctl daemon-reload' )
+$( [ "$was_running" = 1 ] && { [ "$OS" = freebsd ] && echo 'service maiad onestart' || echo 'systemctl start maiad'; } )
+echo "put back what the upgrade replaced"
+ROLLBACK
+chmod 700 "$backup/rollback.sh"
+
+echo "Replaced: $count_replaced files; new: $count_new (listed in $backup)."
+if [ -s "$backup/kept.txt" ]; then
+    echo
+    warn "Kept as they are, with this version beside them as .pkgnew:"
+    sed 's/^/  /' "$backup/kept.txt"
+    echo "The differences are in $backup/diffs. Merge what you want of the"
+    echo ".pkgnew into each file, then delete the .pkgnew."
+fi
+if [ -s "$tmp/web-extra" ] 2>/dev/null; then
+    echo
+    warn "These files in $web_dir are not part of this version; they were left there:"
+    sed 's/^/  /' "$tmp/web-extra"
+fi
+[ -f "$backup/database.sql" ] || [ -f "$backup/database.pgdump" ] && echo "The database dump: $(ls "$backup"/database.*)"
+echo
+echo "To undo the upgrade: sh $backup/rollback.sh"
+[ "$answers" = no ] && exit 1
+exit 0

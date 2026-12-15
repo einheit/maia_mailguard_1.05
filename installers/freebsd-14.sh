@@ -16,6 +16,10 @@ fi
 DBG=0
 
 stage "Maia Mailguard: the installer for FreeBSD 14"
+
+# Maia installed here already: upgraded instead (see docs/upgrade.txt)
+upgrade_if_installed
+
 echo "This install script is for FreeBSD 14 and a mysql DB"
 echo "if using postgresql or other DB, you'll need to manually"
 echo "edit the maia/maiad config files & the php config file"

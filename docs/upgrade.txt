@@ -1,0 +1,133 @@
+Upgrading Maia Mailguard 1.05
+=============================
+
+To upgrade a host that has Maia Mailguard 1.05, run the installer for its
+system from the top of the new source tree, as for an install:
+
+  bash installers/debian-12.sh          (FreeBSD: sh installers/freebsd-15.sh)
+
+The installer finds Maia installed already and upgrades it instead of
+installing over it. It goes no further than the upgrade: packages are not
+installed or updated, and the questions of an install are not asked. The
+upgrade can also be run by itself, the same way:
+
+  sh upgrade/maia-upgrade.sh
+
+Maia 1.0.4, from the FreeBSD package (security/maia), is not upgraded this
+way yet: the upgrade says so and changes nothing.
+
+
+What it does
+------------
+
+1. It finds what the host has, and upgrades only that:
+
+   - the scanner: maiad and its configuration, maiad.conf;
+   - the scripts and the mail templates, with maia.conf; whether cron runs
+     the scripts is shown too;
+   - the web interface, with config.php.
+
+2. If the host has maia.conf, it asks maiadbtool.pl --check-layout whether
+   the database has the current layout. If it does not, the upgrade stops,
+   shows what upgrading the layout takes, and asks whether to do it as part
+   of the upgrade, after a dump of the database into the backup folder
+   (when this host has mysqldump, mariadb-dump or pg_dump). The layout is
+   shared by every host using the database: stop maiad, the web interface
+   and the Maia scripts on the other hosts first, and upgrade them too. If
+   the layout is not upgraded, nothing else is.
+
+3. It says what it will do, and asks before doing it.
+
+4. It copies everything it replaces to a new folder,
+   /var/backups/maia-upgrade-<date>-<time>.
+
+5. It replaces:
+
+   - maiad (stopped while that happens, and started again);
+   - the scripts;
+   - the web interface's code.
+
+   A Linux install from before maiad moved to /usr/local/sbin/maiad gets it
+   there, and its old place, /var/lib/maia/maiad, becomes a link to it.
+
+   The configuration files, maiad.conf, maia.conf and config.php, are never
+   changed. Where this version's defaults differ, this version's file goes
+   beside each as <file>.pkgnew, with the host's own database, host name
+   and web address settings already in it, so that the two differ only
+   where the defaults do.
+
+   The mail templates, the web interface's themes, maiad's systemd unit or
+   FreeBSD rc script, and the SpamAssassin files Maia brings (clamav.cf and
+   sanesecurity.cf) are replaced only when they are as Maia shipped them:
+   their checksum is one of those in upgrade/shipped-checksums.txt. One
+   that was changed on this host is kept, and this version's goes beside it
+   as <file>.pkgnew.
+
+   For every .pkgnew, the difference from the file in use is saved under
+   diffs/ in the backup folder. Merge what you want of the .pkgnew into the
+   file, then delete the .pkgnew.
+
+   The daemon account maiad.conf names, and its home, stay as they are.
+
+6. It starts maiad again and checks that it answers, runs configtest.pl,
+   which reports anything this version needs that is not installed, and
+   sums up: what was replaced and added, which files were kept with a
+   .pkgnew beside them, and files of the web interface this version does
+   not have (left where they are).
+
+Running the upgrade again changes nothing more: it says the host has this
+version, and lists the .pkgnew files still waiting to be merged.
+
+
+Undoing it
+----------
+
+The backup folder has rollback.sh, which puts back every file the upgrade
+replaced, removes the ones it added, and restarts maiad:
+
+  sh /var/backups/maia-upgrade-<date>-<time>/rollback.sh
+
+It does not touch the database. If the layout was upgraded, the dump in the
+same folder (database.sql or database.pgdump) is the way back.
+
+
+Unattended
+----------
+
+With MAIA_INSTALL_UNATTENDED=1 (see linux-unattended-install.txt and
+freebsd-unattended-install.txt) nothing is asked. installer.tmpl, in the
+directory the installer is run from, must then have a line
+
+  UPGRADE
+
+for the upgrade to happen, and also a line
+
+  UPGRADE_DB
+
+when the database's layout needs upgrading; the dump is made if the host
+has the program for it. Without these lines the upgrade stops having
+changed nothing. The other lines of installer.tmpl are not needed for an
+upgrade.
+
+
+An install that stopped half way
+--------------------------------
+
+Running an installer again on a host where an install stopped half way now
+finds Maia there and upgrades what is there instead of installing. To
+install from the start, move the configuration away first (/etc/maia and
+/var/www/html/maia/config.php; on FreeBSD /usr/local/etc/maia-mailguard and
+/usr/local/www/maia-mailguard/config.php).
+
+
+For developers
+--------------
+
+upgrade/shipped-checksums.txt is made from the git history by
+upgrade/make-shipped-checksums.sh. A change to a mail template, a theme,
+maiad's systemd unit or rc script, or clamav.cf or sanesecurity.cf has to
+come with the list made again:
+
+  sh upgrade/make-shipped-checksums.sh
+
+With --check it changes nothing, and fails when the list is not current.
