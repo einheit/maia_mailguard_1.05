@@ -21,32 +21,14 @@ pkg_old_conf=/usr/local/etc/maia
 pkg_old_share=/usr/local/share/maia
 pkg_old_web=/usr/local/www/maia
 
-# package_find: what the package is, and what of it this host uses. Sets
-# pkg_label (maia-1.0.4_12), has_scanner, has_cron, has_scripts, has_web,
-# and pkg_web_users (the web server files that name its web folder).
+# package_find: what the package is. Sets pkg_label (maia-1.0.4_12) and
+# pkg_deps_count. The package has maiad and the scripts, which are upgraded
+# whether they are in use or dormant (upgrade/roles.sh finds which); its web
+# interface is not upgraded (has_web=0): unused, it goes with the package.
 package_find() {
     pkg_label=$(pkg query '%n-%v' maia)
     pkg_deps_count=$(pkg query '%dn' maia | wc -l | tr -d ' ')
-    has_scanner=0; has_cron=0; has_scripts=0; has_web=0
-    # the scanner: maiad set to start, or running
-    case "$(sysrc -n maiad_enable 2>/dev/null)" in
-    [Yy][Ee][Ss]|[Tt][Rr][Uu][Ee]|[Oo][Nn]|1) has_scanner=1 ;;
-    esac
-    service maiad onestatus >/dev/null 2>&1 && has_scanner=1
-    # the scripts, run by cron
-    if { crontab -l -u vscan 2>/dev/null; crontab -l -u root 2>/dev/null; cat /etc/crontab /etc/cron.d/* /usr/local/etc/cron.d/* 2>/dev/null; } \
-            | grep -v '^[[:space:]]*#' | grep -q "$pkg_old_share/scripts"; then
-        has_cron=1
-    fi
-    [ $((has_scanner + has_cron)) -gt 0 ] && has_scripts=1
-    # the web interface: a web server's configuration that names its folder,
-    # or a link to it in a web server's folders
-    pkg_web_users=$( { grep -r -l -E "$pkg_old_web([^-_.a-zA-Z0-9]|\$)" \
-            /usr/local/etc/apache2* /usr/local/etc/nginx /usr/local/etc/lighttpd 2>/dev/null
-        find /usr/local/www -maxdepth 3 -type l 2>/dev/null | while read -r l; do
-            [ "$(readlink "$l")" = "$pkg_old_web" ] || [ "$(readlink "$l")" = "$pkg_old_web/" ] && echo "$l"
-        done; } | sort -u)
-    [ -n "$pkg_web_users" ] && has_web=1
+    has_scanner=1; has_scripts=1; has_web=0
     return 0
 }
 
@@ -71,12 +53,16 @@ package_announce() {
     echo "      $pkg_old_share -> /usr/local/share/maia-mailguard"
     echo "    The configuration files keep what they say. The .bak and .dist files"
     echo "    go to the backup folder."
-    echo "  - Its web interface, $pkg_old_web, is not used on this host: it goes with"
-    echo "    the package (anything left there is kept in the backup folder)."
-    echo "  - maiad keeps its place, maiad_enable, the vscan account and /var/maiad."
+    if [ -d "$pkg_old_web" ]; then
+        echo "  - Its web interface, $pkg_old_web, is not used on this host: it goes with"
+        echo "    the package (anything left there is kept in the backup folder)."
+    fi
+    echo "  - maiad keeps its place, the vscan account and /var/maiad."
     echo "    pkg may say to remove the vscan account by hand: don't, maiad still uses it."
-    echo "  - The new maiad is started on the configuration it had. If it does not"
-    echo "    answer, the upgrade offers to put $pkg_label back."
+    if [ "$role_scan" = 1 ]; then
+        echo "  - The new maiad is started on the configuration it had. If it does not"
+        echo "    answer, the upgrade offers to put $pkg_label back."
+    fi
 }
 
 # package_remove: saves the package, marks what it depends on as wanted,

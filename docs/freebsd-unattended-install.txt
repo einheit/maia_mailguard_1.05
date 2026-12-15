@@ -62,7 +62,9 @@ installing (see upgrade.txt). Unattended, it does so only when installer.tmpl
 has a line UPGRADE (and UPGRADE_DB, when the database's layout needs
 upgrading too, and UPGRADE_PACKAGE to upgrade Maia 1.0.4 from the FreeBSD
 package, which removes the package); otherwise it stops having changed
-nothing.
+nothing. It uses the roles it finds (scan, web, cron, mx), unless a line
+ROLES= gives them, and leaves an unused web interface from before 1.05
+where it is, unless there is a line OLD_WEB=move.
 
 Colours
 -------

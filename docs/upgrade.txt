@@ -25,9 +25,12 @@ What it does
 1. It finds what the host has, and upgrades only that:
 
    - the scanner: maiad and its configuration, maiad.conf;
-   - the scripts and the mail templates, with maia.conf; whether cron runs
-     the scripts is shown too;
+   - the scripts and the mail templates, with maia.conf;
    - the web interface, with config.php.
+
+   It shows what the host does with them, its roles, and the database it
+   uses, and each role can be corrected before anything happens: see
+   "Roles" below.
 
 2. If the host has maia.conf, it asks maiadbtool.pl --check-layout whether
    the database has the current layout. If it does not, the upgrade stops,
@@ -45,7 +48,8 @@ What it does
 
 5. It replaces:
 
-   - maiad (stopped while that happens, and started again);
+   - maiad (stopped while that happens, and started again where the host
+     scans mail);
    - the scripts;
    - the web interface's code.
 
@@ -71,14 +75,81 @@ What it does
 
    The daemon account maiad.conf names, and its home, stay as they are.
 
-6. It starts maiad again and checks that it answers, runs configtest.pl,
-   which reports anything this version needs that is not installed, and
-   sums up: what was replaced and added, which files were kept with a
-   .pkgnew beside them, and files of the web interface this version does
-   not have (left where they are).
+6. It starts maiad, if the host scans mail, and checks that it answers,
+   runs configtest.pl, which reports anything this version needs that is
+   not installed, and sums up: what was replaced and added, which files
+   were kept with a .pkgnew beside them, and files of the web interface
+   this version does not have (left where they are).
 
 Running the upgrade again changes nothing more: it says the host has this
 version, and lists the .pkgnew files still waiting to be merged.
+
+
+Roles
+-----
+
+Every upgrade opens with what the host does for Maia:
+
+  scan  maiad scans mail here: it is set to start at boot, or runs
+  web   a web server here serves the web interface's folder
+  cron  cron runs the Maia scripts here
+  mx    Postfix here hands mail to maiad (its content_filter)
+
+For instance:
+
+  scan  in use     maiad, /etc/maia/maiad.conf: set to start at boot, and running
+  web   in use     /var/www/html/maia: apache2 serves it (/etc/apache2/sites-enabled/000-default.conf)
+  cron  dormant    the scripts, /var/lib/maia/scripts: cron does not run them
+  mx    yes        Postfix hands mail to maiad at 127.0.0.1:10024 (content_filter in main.cf)
+  The database is MySQL or MariaDB on localhost, as /etc/maia/maia.conf says.
+
+web is found in the configuration of the web servers set to start or
+running here (Apache, nginx, lighttpd): a DocumentRoot, root or Alias that
+is the folder or a folder above it, or a link to the folder in one of them.
+cron is found in /etc/crontab, the cron.d folders, the users' crontabs and
+the scripts in /etc/cron.hourly, daily and weekly. mx is shown for
+information: the upgrade never changes Postfix. Nor does it install,
+upgrade or remove a database server: the database is named so that it is
+clear which one the host uses.
+
+A part of Maia that is here but not in use is dormant: a maiad that is not
+set to start and does not run, scripts cron does not run, a web folder no
+web server serves. It is upgraded all the same, but not started.
+
+If what was found is not right, type the roles the host has at the prompt
+(for instance: scan cron, or none), and it is shown again. scan decides
+whether maiad is set to start at boot, and started after the upgrade: given
+to a host whose maiad is dormant, maiad is set to start and started; taken
+from one whose maiad runs, maiad is stopped and no longer set to start. web
+decides what is done with a web interface from before 1.05 (see below).
+cron changes nothing the upgrade does, beyond counting as a use of the
+FreeBSD package (see below): cron jobs are never added or removed
+(docs/cronjob.txt has the ones to set up). A role can only be given for a
+part that is here.
+
+When Postfix hands mail to maiad on this host and maiad will not run, the
+upgrade says so: mail waits in Postfix's queue until a maiad answers.
+
+On a Linux install from before 1.05, where its files are is confirmed first
+(see below), and the roles after that.
+
+
+A web interface from before 1.05
+--------------------------------
+
+A web interface whose config.php is from before 1.05, which connects to the
+database with a PEAR DB string ("mysql://user:password@..."), is not
+upgraded: the 1.05 web interface's code connects in another way.
+
+- One in use (web) is left as it is. To have the 1.05 web interface,
+  install it separately, for instance with installers/debian-13-web-only.sh
+  on another host, or move the old folder away and run the installer for
+  this system.
+- An unused one (web is not a role of the host) is old code, with the
+  database password in its config.php, in a folder a web server could
+  serve. The upgrade asks whether to leave it where it is, which is what
+  Enter does, or to move it to the backup folder, from which rollback.sh
+  would put it back.
 
 
 From the FreeBSD package
@@ -91,12 +162,12 @@ a repository, and pkg upgrade does not update Maia. From then on Maia is
 updated from its source tree, by this upgrade. The upgrade says all this,
 and what follows, before it asks.
 
-It finds what the host uses of the package: the scanner (maiad_enable, or
-maiad running) and the scripts run by cron. On a host whose web server
-serves the package's web interface (/usr/local/www/maia), it stops and
-changes nothing: upgrading the 1.0.4 web interface, whose config.php is not
-1.05's, is not done by the upgrade. A host that uses none of it is left
-alone too.
+Its roles are found as for 1.05 (see "Roles"), in the package's places.
+When web is one of them, that is, a web server here serves the package's
+web interface (/usr/local/www/maia), the upgrade stops and changes nothing:
+upgrading the 1.0.4 web interface, whose config.php is not 1.05's, is not
+done by the upgrade. A host that has neither scan nor cron is left alone
+too. Either can be corrected, if what was found is not right.
 
 Then, besides what an upgrade of 1.05 does:
 
@@ -126,12 +197,14 @@ Then, besides what an upgrade of 1.05 does:
 - What the package left of its unused web interface is removed (it is in
   the backup folder).
 
-maiad's place, its rc script's name, maiad_enable in rc.conf, the vscan
-account and /var/maiad stay as they are.
+maiad's place, its rc script's name, the vscan account and /var/maiad stay
+as they are; so does maiad_enable in rc.conf, unless the scan role was
+corrected.
 
-The new maiad is started on the configuration the package's had. If it does
-not answer, the upgrade offers to put the package back at once, with
-rollback.sh (unattended, it does so without asking).
+Where the host scans mail, the new maiad is started on the configuration
+the package's had. If it does not answer, the upgrade offers to put the
+package back at once, with rollback.sh (unattended, it does so without
+asking).
 
 
 From a Linux install from before 1.05
@@ -171,24 +244,21 @@ Besides what an upgrade of 1.05 does, it then:
   in /var/lib/maia/scripts;
 - leaves a link at each old place (the old daemon's too), so that paths in
   the configuration, cron jobs and other scripts keep working;
-- stops and disables the old service, and installs and enables
-  maiad.service instead. When maiad.conf has maiad run as another account
-  than maia, or keeps its pid file elsewhere, a drop-in,
+- stops and disables the old service, and installs maiad.service instead,
+  enabled where the host scans mail. When maiad.conf has maiad run as
+  another account than maia, or keeps its pid file elsewhere, a drop-in,
   /etc/systemd/system/maiad.service.d/from-earlier-maia.conf, says so.
+  Where no service started the old daemon, it scans mail if it is running
+  (its pid file says so), and is stopped.
 
 The daemon account and its home stay what the configuration says.
 
-A web interface from before 1.05 is left as it is: its config.php connects
-to the database with a PEAR DB string ("mysql://user:password@..."), and
-the 1.05 web interface's code connects in another way. The upgrade says
-so. To have the 1.05 web interface, install it separately, for instance
-with installers/debian-13-web-only.sh on another host, or move the old
-folder away and run the installer for this system. The same is true of a
-1.05 host whose config.php is still the older kind: its web interface is
-left as it is.
+Its web interface is from before 1.05: see "A web interface from before
+1.05" above. So is that of a 1.05 host whose config.php is still the older
+kind.
 
-The new maiad is started on the configuration the old one had. If it does
-not answer, the upgrade offers to put the old install back at once, with
+Where the host scans mail, the new maiad is started on the configuration
+the old one had. If it does not answer, the upgrade offers to put the old install back at once, with
 rollback.sh (unattended, it does so without asking), which also enables the
 old service again.
 
@@ -202,6 +272,9 @@ again if the upgrade removed it (pkg add), and starts what ran before: maiad,
 or the old service of an install from before 1.05:
 
   sh /var/backups/maia-upgrade-<date>-<time>/rollback.sh
+
+It also puts back a web interface from before 1.05 that the upgrade moved
+to the backup folder, and sets maiad to start at boot or not, as it was.
 
 It does not touch the database. If the layout was upgraded, the dump in the
 same folder (database.sql or database.pgdump) is the way back.
@@ -227,6 +300,19 @@ has the program for it), and a line
 
 to upgrade from the FreeBSD package, which removes it.
 
+The roles found are used, unless a line ROLES= gives them, as typed at the
+prompt (mx can be named, and changes nothing):
+
+  ROLES=scan cron
+
+A ROLES= line that names no role, or one the host has no part for, stops
+the upgrade having changed nothing; ROLES=none is for none. An unused web
+interface from before 1.05 is left where it is, unless there is a line
+
+  OLD_WEB=move
+
+to move it to the backup folder.
+
 For a Linux install from before 1.05, nothing is guessed: installer.tmpl
 gives each path, and one it does not give is none:
 
@@ -236,9 +322,10 @@ gives each path, and one it does not give is none:
   LEGACY_SCRIPTS=/var/amavisd/maia/scripts
   LEGACY_TEMPLATES=/var/amavisd/maia/templates
   LEGACY_SERVICE=amavisd.service
-  LEGACY_WEB=/var/www/html/maia Without these lines the upgrade stops having
-changed nothing. The other lines of installer.tmpl are not needed for an
-upgrade.
+  LEGACY_WEB=/var/www/html/maia
+
+Without these lines the upgrade stops having changed nothing. The other
+lines of installer.tmpl are not needed for an upgrade.
 
 
 An install that stopped half way

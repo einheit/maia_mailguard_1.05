@@ -27,8 +27,9 @@
 # left at each old place. maiad.service takes over from the old service.
 # The daemon account and its home stay what the configuration says.
 #
-# A web interface from before 1.05 is left as it is: its config.php connects
-# to the database in a way the 1.05 web interface no longer does.
+# A web interface from before 1.05 is not upgraded: its config.php connects
+# to the database in a way the 1.05 web interface no longer does. One in use
+# is left as it is; an unused one is left, or moved to the backup folder.
 
 # the paths: lg_maiad lg_maiad_conf lg_maia_conf lg_scripts lg_templates
 # lg_service lg_web, each empty for none
@@ -38,7 +39,7 @@ maia_conf|the scripts' configuration (maia.conf)
 scripts|the scripts' folder
 templates|the mail templates' folder
 service|the service that starts the daemon (systemd unit)
-web|the web interface's folder (left as it is)"
+web|the web interface's folder (not upgraded)"
 
 # Maia's daemon: a program that says so
 is_maia_program() { [ -f "$1" ] && grep -q -i -m 1 'maia' "$1" 2>/dev/null; }
@@ -170,9 +171,6 @@ legacy_confirm() {
         fail "were given, so there is nothing to upgrade: nothing was changed"
         exit 1
     fi
-    if [ -n "$lg_maiad_conf" ] && [ -z "$lg_service" ] && [ "$has_scanner" = 1 ]; then
-        warn "no service starts the daemon: maiad.service is installed, and enabled"
-    fi
     return 0
 }
 
@@ -217,19 +215,24 @@ legacy_announce() {
     [ -n "$lg_scripts" ] && echo "  - the scripts: $lg_scripts -> $scripts_dir (this version's)"
     [ -n "$lg_templates" ] && echo "  - the mail templates: $lg_templates -> $templates_dir"
     if [ "$has_scanner" = 1 ]; then
-        if [ -n "$lg_service" ]; then
+        [ -n "$lg_running_pid" ] && echo "  - the daemon running now (pid $lg_running_pid) is stopped"
+        if [ -n "$lg_service" ] && [ "$role_scan" = 1 ]; then
             echo "  - $lg_service is stopped and disabled; maiad.service starts maiad instead"
-        else
+        elif [ -n "$lg_service" ]; then
+            echo "  - $lg_service is stopped and disabled; maiad.service is installed, but not"
+            echo "    enabled, as this host does not scan mail"
+        elif [ "$role_scan" = 1 ]; then
             echo "  - maiad.service is installed and enabled to start maiad"
+        else
+            echo "  - maiad.service is installed, but not enabled, as this host does not scan mail"
         fi
         if [ -n "$lg_user" ] && [ "$lg_user" != maia ] || [ -n "$lg_pid" ]; then
             echo "    (with $service_file.d/$lg_dropin_name for what the configuration"
             echo "    says: maiad runs as ${lg_user:-maia}$( [ -n "$lg_pid" ] && echo ", its pid file is $lg_pid"))"
         fi
     fi
-    [ -n "$lg_web" ] && echo "  - the web interface in $lg_web is left as it is: its config.php is from before"
-    [ -n "$lg_web" ] && echo "    1.05, and the 1.05 web interface is installed separately (docs/upgrade.txt)"
-    echo "  - if the new maiad does not answer, the upgrade offers to put the old one back"
+    [ "$role_scan" = 1 ] && echo "  - if the new maiad does not answer, the upgrade offers to put the old one back"
+    return 0
 }
 lg_dropin_name=from-earlier-maia.conf
 
@@ -275,7 +278,8 @@ legacy_move() {
 }
 
 # legacy_service: the old service gives way to maiad.service (installed by
-# then), with a drop-in for the account and pid file the configuration has
+# then), with a drop-in for the account and pid file the configuration has;
+# maiad.service is enabled if this host scans mail
 legacy_service() {
     [ "$has_scanner" = 1 ] || return 0
     # the old program's place: a link to this version's
@@ -310,6 +314,10 @@ legacy_service() {
         systemctl disable "$lg_service" 2>/dev/null
         ok "$lg_service is disabled"
     fi
-    systemctl enable maiad.service 2>/dev/null && ok "maiad.service is enabled"
+    if [ "$role_scan" = 1 ]; then
+        systemctl enable maiad.service 2>/dev/null && ok "maiad.service is enabled"
+    else
+        systemctl disable maiad.service 2>/dev/null
+    fi
     return 0
 }
