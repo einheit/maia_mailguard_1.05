@@ -636,7 +636,7 @@ if (!function_exists("gd_info")) {
     $result = "Not installed, but only required if you want to be able to generate charts " .
            "based on Maia's statistics.  See <a href=\"http://www.php.net/gd/\">this page</a> " .
            "for more information about recompiling PHP with the --with-gd flag.";
-    $status = ERROR;
+    $status = WARN;
 } else {
     $info = gd_info();
     $result = $info["GD Version"];
