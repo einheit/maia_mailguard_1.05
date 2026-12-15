@@ -1,0 +1,158 @@
+Maia Mailguard on OpenBSD
+=========================
+
+installers/openbsd.sh installs Maia on OpenBSD 7.9 or 8.0, the releases
+OpenBSD supports. ./install runs it on OpenBSD:
+
+  ./install
+
+or, from the top of the source tree, as root:
+
+  sh installers/openbsd.sh
+
+It asks a few questions, then installs everything on this one machine:
+Postfix, ClamAV, SpamAssassin, maiad and Maia's scripts, the web interface
+with OpenBSD's httpd and PHP 8.3, and, when asked to, MariaDB with Maia's
+database. On a host that has Maia already, it
+upgrades it instead (docs/upgrade.txt).
+
+
+What goes where
+---------------
+
+Maia has the layout of its Linux installs, which suits OpenBSD: the
+configuration in /etc, maiad in /usr/local/sbin, and its working folders
+in the home of the account it runs as. maiad and the scripts are the
+Linux copies, unchanged: OpenBSD's own Perl is /usr/bin/perl too.
+
+  /etc/maia/maia.conf, maiad.conf   the configuration (root's, readable
+                                    by _maia: they hold the database
+                                    password)
+  /usr/local/sbin/maiad             maiad, root's (docs/maiad-install-path.txt)
+  /var/lib/maia                     the _maia account's home:
+    scripts/                        Maia's scripts (configtest.pl, ...)
+    templates/                      the mail templates
+    tmp/, db/                       maiad's working folders
+    maiad                           a link to /usr/local/sbin/maiad
+  /var/log/maia/maiad.log           maiad's log
+  /etc/rc.d/maiad                   its rc script (rcctl start maiad)
+  /var/www/maia                     the web interface, with config.php
+
+maiad runs as _maia, OpenBSD's way of naming a daemon's account.
+
+
+The services
+------------
+
+- Postfix 3.11 from packages (postfix--%stable) takes over mail from
+  OpenBSD's own smtpd, which is stopped and disabled: postfix-enable,
+  from the package, points /etc/mailer.conf at it. Postfix hands mail to
+  maiad on 127.0.0.1:10024 and takes it back on 127.0.0.1:10025, as on
+  the other platforms (the maia_config lines in /etc/postfix/master.cf).
+- clamd listens on /var/db/clamav/clamd.sock, set in /etc/clamd.conf; the
+  _maia account is in the _clamav group to reach it, and the folder
+  where maiad unpacks mail, /var/lib/maia/tmp, belongs to that group so
+  that clamd can read it. freshclam keeps the signatures up to date.
+- SpamAssassin is the package; sa-update keeps its rules in
+  /var/db/spamassassin. maiad runs it itself: spamd is not used.
+- MariaDB, with DB_INSTALL: the server package, initialised with
+  mariadb-install-db, the database with utf8mb4, and its account for
+  localhost and for any host.
+
+They start at boot: rcctl enable has been run for each.
+
+
+The web interface
+-----------------
+
+OpenBSD's httpd serves it at http://HOST/maia/, and PHP 8.3's php-fpm
+(php83_fpm) runs its pages; both run chrooted in /var/www. On a host
+without /etc/httpd.conf the installer writes one (openbsd/etc/httpd.conf);
+on a host that has one, it says to add that file's two /maia/ locations to
+its server.
+
+Inside the chroot PHP sees only /var/www, so what the pages load while
+they run is copied in there:
+
+  /var/www/usr/local/share/pear  the PEAR modules: a copy of
+                               /usr/local/share/pear, where pear installs
+                               them, at the same path inside the chroot
+  /var/www/maia-php/Smarty     Smarty 3
+  /var/www/var/htmlpurifier    HTML Purifier
+  /var/www/cache               HTML Purifier's cache
+  /var/www/etc/hosts           for PHP's mail to localhost
+
+/var/www/maia/.user.ini puts /usr/local/share/pear and /maia-php on the
+pages' include path, for Maia's pages alone. After pear upgrade, copy
+/usr/local/share/pear to /var/www/usr/local/share/pear again. config.php reaches a database on this host at
+127.0.0.1, over TCP, as MariaDB's socket is outside the chroot.
+
+The PHP extensions it uses (gd, imap, mysqli, pdo_mysql, pdo_pgsql, pgsql,
+mcrypt) are turned on by links in /etc/php-8.3 to their .ini files in
+/etc/php-8.3.sample.
+
+
+Not packaged for OpenBSD
+------------------------
+
+arj and unarj, nomarch, rar and unzoo are not packaged, so they are not
+installed. maiad unpacks those formats with what is there: arc, zoo, and
+7-Zip with its RAR support (7zip-rar on 8.0, p7zip-rar on 7.9).
+
+
+Unattended install
+------------------
+
+With MAIA_INSTALL_UNATTENDED=1 in the environment the installer asks
+nothing, and takes the parameters from installer.tmpl, in the directory
+it is run from (the top of the source tree). It is the file it writes
+itself after asking its questions:
+
+  HOST=mx
+  FQDN=mx.example.com
+  DOMAIN=example.com
+  DBSERVER=localhost
+  DBUSER=maia
+  DBNAME=maia
+  MAIAPASS=the-database-password
+  WEBSRV=mx.example.com
+  DB_INSTALL
+  RELAY=smtp.example.com
+
+  HOST      the short host name
+  FQDN      the fully qualified host name
+  DOMAIN    the mail domain
+  DBSERVER  the database server; localhost with DB_INSTALL
+  DBUSER    the database account Maia uses
+  DBNAME    the database
+  MAIAPASS  that account's password
+  WEBSRV    the name the web interface is reached at
+
+DB_INSTALL, a line by itself, installs MariaDB here and creates the
+database. Leave it out when the database is on another server. RELAY
+names a relay host for outgoing mail; leave it out when none is needed.
+ROOTPASS, if MariaDB's root account has a password, gives it.
+
+  MAIA_INSTALL_UNATTENDED=1 sh installers/openbsd.sh </dev/null
+
+A step that needs attention stops the install, where it would wait for
+Enter otherwise.
+
+
+Afterwards
+----------
+
+configtest.pl checks what maiad and the scripts need:
+
+  su -s /bin/sh _maia -c /var/lib/maia/scripts/configtest.pl
+
+and admin/configtest.php what the web interface needs:
+
+  http://HOST/maia/admin/configtest.php
+
+Then set up the web interface at http://HOST/maia/internal-init.php, and
+register its first administrator at
+http://HOST/maia/login.php?super=register.
+
+Cron jobs keep the quarantine and the statistics up to date: see
+docs/cronjob.txt, with crontab -u _maia -e on OpenBSD.
