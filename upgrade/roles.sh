@@ -110,7 +110,8 @@ web_served() {
 # in /etc/crontab, the cron.d folders, the users' crontabs or the scripts
 # in /etc/cron.hourly, daily and weekly; prints the file that says so
 cron_runs() {
-    _dir=$(real_dir "$1") || return 1
+    # (a folder that is gone, where pkg removed the package, by its name)
+    _dir=$(real_dir "$1") || _dir=$1
     for _f in /etc/crontab /etc/cron.d/* /usr/local/etc/cron.d/* /var/spool/cron/crontabs/* \
             /var/spool/cron/* /var/cron/tabs/* /etc/cron.hourly/* /etc/cron.daily/* /etc/cron.weekly/*; do
         [ -f "$_f" ] || continue
@@ -118,7 +119,8 @@ cron_runs() {
             "$_f" 2>/dev/null >"$tmp/cron-words"
         while read -r _w; do
             # a program in the folder, or the folder itself (cd DIR && ...)
-            if [ "$(real_dir "$(dirname "$_w")")" = "$_dir" ] || [ "$(real_dir "$_w")" = "$_dir" ]; then
+            if [ "$(real_dir "$(dirname "$_w")")" = "$_dir" ] || [ "$(real_dir "$_w")" = "$_dir" ] \
+                    || [ "$(dirname "$_w")" = "$_dir" ] || [ "$_w" = "$_dir" ]; then
                 echo "$_f"
                 return 0
             fi

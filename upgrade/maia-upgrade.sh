@@ -204,7 +204,13 @@ maiad_stop() {
 }
 # Is maiad set to start at boot?
 maiad_enabled() {
-    if [ "$OS" = freebsd ]; then
+    if [ "$OS" = freebsd ] && [ ! -f /usr/local/etc/rc.d/maiad ]; then
+        # (no rc script: the maia package was removed, rc.conf says still)
+        case "$(sysrc -n maiad_enable 2>/dev/null)" in
+        [Yy][Ee][Ss]|[Tt][Rr][Uu][Ee]|[Oo][Nn]|1) return 0 ;;
+        *) return 1 ;;
+        esac
+    elif [ "$OS" = freebsd ]; then
         service maiad enabled >/dev/null 2>&1
     else
         systemctl -q is-enabled maiad 2>/dev/null
@@ -217,6 +223,8 @@ maiad_start() {
 # upgrade stops before replacing it
 start_again() {
     [ "$has_scanner" = 1 ] && [ "$scan_running" = 1 ] || return 0
+    # (not when pkg has removed the package, rc script and all)
+    [ "$OS" = freebsd ] && [ ! -f /usr/local/etc/rc.d/maiad ] && return 0
     if [ "$from_legacy" = 1 ] && [ -n "$lg_service" ]; then
         systemctl start "$lg_service"
     elif [ "$from_legacy" = 1 ]; then
@@ -433,9 +441,11 @@ done
         chmod "\$($( [ "$OS" = freebsd ] && echo "stat -f '%Lp'" || echo "stat -c '%a'") "files\$d\$sub")" "\$d\$sub"
     done
 done <dirs.txt
+# the maia package, if it was removed (-M: what it depends on may be missing)
 for p in maia-*.pkg; do
-    [ -f "\$p" ] && pkg add -M "\$p"
+    [ -f "\$p" ] && ! pkg info -e maia && pkg add -M "\$p"
 done
+[ -f maia-locked ] && pkg lock -y maia
 $( [ "$OS" = linux ] && [ "$has_scanner" = 1 ] && echo 'systemctl daemon-reload' )
 $( rollback_start )
 echo "put back what the upgrade replaced"
@@ -444,7 +454,24 @@ ROLLBACK
 }
 
 tmp=$(mktemp -d) || exit 1
-trap 'rm -rf "$tmp"' EXIT
+# A stop once the backup folder is made (an error, or Ctrl-C) writes
+# rollback.sh there, and says so (the upgrade's end writes it anyway)
+on_exit() {
+    if [ "$backup_made" = 1 ] && [ ! -f "$backup/rollback.sh" ]; then
+        write_rollback
+        fail "the upgrade stopped before it was done: sh $backup/rollback.sh puts back what it changed"
+        if [ "${from_package:-0}" = 1 ] && ! pkg info -e maia >/dev/null 2>&1; then
+            if ls "$backup"/maia-*.pkg >/dev/null 2>&1; then
+                fail "(the $pkg_label package too: it is saved as $(ls "$backup"/maia-*.pkg))"
+            else
+                fail "(but not the maia package itself: it was not installed when the upgrade began)"
+            fi
+        fi
+    fi
+    rm -rf "$tmp"
+}
+trap on_exit EXIT
+trap 'echo; fail "interrupted"; exit 130' INT TERM
 
 # --find: what the upgrade would take a Linux install from before 1.05 to
 # be, before asking
@@ -465,22 +492,27 @@ if [ "$(id -u)" != 0 ]; then
     exit 1
 fi
 
-# Maia 1.0.4 from the FreeBSD package
-from_package=0
-if [ "$old_package" = 1 ]; then
+# Maia 1.0.4 from the FreeBSD package, or what it left in its folders when
+# pkg removed it (pkg_gone)
+from_package=0; pkg_gone=0
+if [ "$old_package" = 1 ] || [ "$old_layout" = 1 ]; then
     if [ $((has_scanner + has_web + has_scripts)) -gt 0 ]; then
-        fail "This host has both the maia package and Maia 1.05 ($conf_dir, $web_dir)."
-        fail "Remove the one not in use by hand first: nothing was changed."
+        fail "This host has both Maia 1.0.4 from the package (/usr/local/etc/maia) and"
+        fail "Maia 1.05 ($conf_dir, $web_dir). Remove the one not in use by hand first:"
+        fail "nothing was changed."
         exit 1
     fi
     . ./upgrade/freebsd-package.sh
     from_package=1
+    [ "$old_package" = 0 ] && pkg_gone=1
     package_find
-    echo "This is $(pkg query '%n-%v (%o)' maia), from the FreeBSD package."
-elif [ "$old_layout" = 1 ]; then
-    fail "/usr/local/etc/maia has Maia 1.0.4's configuration, but the maia package is not"
-    fail "installed: this upgrade only upgrades 1.0.4 from the package. Nothing was changed."
-    exit 1
+    if [ "$pkg_gone" = 1 ]; then
+        warn "The maia package is no longer installed, but $pkg_old_conf has its configuration:"
+        warn "pkg removed it, maybe when it installed or upgraded other packages. The upgrade"
+        warn "carries on from what it left, as it would after removing the package itself."
+    else
+        echo "This is $(pkg query '%n-%v (%o)' maia), from the FreeBSD package."
+    fi
 fi
 
 # A Linux install from before 1.05: where its files are, confirmed
@@ -787,6 +819,20 @@ layout_check() {
 
 layout_check first
 
+# On FreeBSD, what pkg would do with the package lines that will run, before
+# anything changes: it may remove packages, and leaves locked ones alone
+if [ "$OS" = freebsd ]; then
+    _fns=
+    { [ "$from_package" = 1 ] || [ "$need_scan" = 1 ]; } && _fns=install_scanner_packages
+    [ "$need_web" = 1 ] && _fns="$_fns install_web_packages"
+    if [ -n "$_fns" ]; then
+        stage "What pkg would change"
+        # shellcheck disable=SC2086
+        pkg_plan $_fns
+        pkg_verdict "Nothing was changed"
+    fi
+fi
+
 # --------------------------------------------------- 3. what will be done
 
 stage "What the upgrade does"
@@ -888,12 +934,27 @@ fi
 # ----------------------------------------------------------------- 4. do it
 
 web_held=
+# was_running: maiad scanned mail before the upgrade (it ran, or was set to
+# start at boot), for rollback.sh, whenever the upgrade stops
+was_running=$found_scan
+
+# The package is saved before anything is installed: pkg install may remove
+# it (upgrade/freebsd-package.sh). From here on, a stop writes rollback.sh.
+if [ "$from_package" = 1 ]; then
+    package_save || exit 1
+    nothing="Maia is not upgraded"
+fi
+
 # What this version needs that is missing, installed while the old maiad
-# still runs (for the package, what maiad and the scripts need always is)
+# still runs (for the package, what maiad and the scripts need always is).
+# On FreeBSD, what pkg would do is checked again first, now that a locked
+# maia is unlocked.
 if [ "$from_package" = 1 ] || [ "$need_scan" = 1 ]; then
     packages_refresh
+    pkg_guard install_scanner_packages
     install_scanner_packages
-    nothing="Maia is as it was; the packages installed stay"
+    pkg_after
+    [ "$from_package" = 1 ] || nothing="Maia is as it was; the packages installed stay"
     if [ "$need_scan" = 1 ]; then
         scan_missing "$db_conf"
         if [ ! -s "$tmp/scan-missing" ]; then
@@ -911,8 +972,10 @@ fi
 [ "$layout_later" = 1 ] && layout_check
 if [ "$need_web" = 1 ]; then
     packages_refresh
+    pkg_guard install_web_packages
     install_web_packages
-    nothing="Maia is as it was; the packages installed stay"
+    pkg_after
+    [ "$from_package" = 1 ] || nothing="Maia is as it was; the packages installed stay"
     web_restart
 fi
 
@@ -956,9 +1019,7 @@ if [ -n "$web_hold" ] && [ "$web_check" = 1 ]; then
 fi
 
 # maiad is stopped while it is replaced. Afterwards it is started if this
-# host scans mail (role_scan); was_running says whether it did before (it ran,
-# or was set to start at boot), for rollback.sh.
-was_running=$found_scan
+# host scans mail (role_scan).
 if [ "$has_scanner" = 1 ] && [ "$scan_running" = 1 ]; then
     if [ "$from_legacy" = 1 ] && [ -n "$lg_service" ]; then
         stage "Stopping $lg_service"
@@ -1041,14 +1102,9 @@ if [ "$old_web" = move ]; then
     fi
 fi
 
+# (a stop here: the package is saved, and rollback.sh puts it back)
 if [ "$from_package" = 1 ] && ! package_remove; then
-    if pkg info -e maia; then
-        fail "the package is still installed, and Maia is as it was"
-        start_again
-    else
-        fail "the upgrade stopped half way: sh $backup/rollback.sh puts $pkg_label back"
-        write_rollback
-    fi
+    start_again
     exit 1
 fi
 
@@ -1220,8 +1276,9 @@ fi
 
 # From the package or a layout from before 1.05, a maiad that does not
 # answer on the configuration it had is a reason to go back: unattended at
-# once, otherwise if wanted.
-if [ "$answers" = no ] && { [ "$from_package" = 1 ] || [ "$from_legacy" = 1 ]; }; then
+# once, otherwise if wanted. (Not where pkg had removed the package: there
+# is no package to go back to.)
+if [ "$answers" = no ] && { { [ "$from_package" = 1 ] && [ "$pkg_gone" = 0 ]; } || [ "$from_legacy" = 1 ]; }; then
     write_rollback
     what="the earlier install"
     [ "$from_package" = 1 ] && what=$pkg_label
@@ -1336,11 +1393,20 @@ say_web_left
 [ "$enable_change" = enable ] && echo "maiad is set to start at boot now."
 [ "$enable_change" = disable ] && echo "maiad is no longer set to start at boot."
 if [ "$from_package" = 1 ]; then
-    echo "$pkg_label was removed: it is saved as $(ls "$backup"/maia-*.pkg)."
+    if [ "$pkg_gone" = 1 ]; then
+        echo "The maia package was no longer installed: what it left is in $backup/files."
+    else
+        echo "$pkg_label was removed: it is saved as $(ls "$backup"/maia-*.pkg)."
+    fi
     echo "The configuration is in $conf_dir; links are left at $pkg_old_conf and $pkg_old_share."
     echo "Maia is updated from now on by running the installer of a newer source tree."
 fi
 echo "Replaced: $count_replaced files; new: $count_new (listed in $backup)."
+if [ -s "$backup/packages-removed.txt" ]; then
+    echo
+    warn "pkg install removed these packages, which its dry run had not shown:"
+    sed 's/^/  /' "$backup/packages-removed.txt"
+fi
 if [ -s "$backup/kept.txt" ]; then
     echo
     warn "Kept as they are, with this version beside them as .pkgnew:"

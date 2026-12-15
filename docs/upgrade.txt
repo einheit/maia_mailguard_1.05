@@ -262,17 +262,47 @@ nothing, since removing the package removes the web interface too. A host
 that has none of the roles is left alone. They can be corrected, if what
 was found is not right.
 
+Before it asks, it checks what pkg would do with the package lines it is
+going to run, with pkg's dry run (pkg install -n):
+
+- If pkg would remove a package, it stops and lists it, having changed
+  nothing. The maia package itself is the exception: pkg may remove it, as
+  its port is gone, so pkg can not upgrade it. The upgrade removes it
+  anyway, and saves it before anything is installed.
+- If pkg would have to change a locked package (pkg lock), it lists it: pkg
+  leaves a locked package as it is, and then does not install what needs it
+  changed. It stops, so that it can be unlocked first, or, when asked
+  (interactively only), goes on and leaves it locked. A locked maia
+  package is unlocked to be removed, and rollback.sh locks it again.
+
+The dry run does not show every removal. Only once it has downloaded the
+packages does pkg compare their files with those installed. When two clash
+it plans again, and may then remove an installed package that is not in
+the repository, without asking under -y. A maia package that still
+depends on an old PostgreSQL client that is not installed any more (pkg
+upgrade can leave it so, when the package is locked) is removed this way:
+pkg upgrades a package the maia package depends on, such as p5-DBD-Pg,
+plans to install the old client along with it, finds that it clashes with
+the client installed (postgresql15-client with postgresql18-client, say), and
+removes the maia package instead. The announcement names what the package
+depends on that is not installed. The upgrade carries on from the saved
+package, as above. It also compares the packages installed before and
+after each package line, and names any that pkg removed besides maia (they
+are listed in packages-removed.txt in the backup folder).
+
 Then, besides what an upgrade of 1.05 does:
 
+- It saves the package in the backup folder with pkg create, copies its
+  folders there, and marks the packages the maia package depends on
+  (Postfix, ClamAV and SpamAssassin among them) as wanted with pkg set -A 0,
+  so that pkg autoremove does not remove them once the maia package is
+  gone. All this comes before anything is installed.
 - It installs the packages this version of maiad and its scripts need
   (freebsd/scripts/scanner-packages.sh, as the installers do), which can
   upgrade packages already installed. Both database drivers are among them;
-  no database server is.
-- It saves the package in the backup folder with pkg create.
-- It marks the packages the maia package depends on (Postfix, ClamAV and
-  SpamAssassin among them) as wanted with pkg set -A 0, so that pkg
-  autoremove does not remove them once the maia package is gone.
-- It removes the package with pkg delete. The package's own deinstall step
+  no database server is. Just before, it checks again what pkg would do.
+- It removes the package with pkg delete, unless pkg install has. The
+  package's own deinstall step
   deletes the configuration files and mail templates that are as shipped;
   everything is in the backup folder first. Its message about removing the
   vscan account by hand does not apply: maiad still runs as vscan.
@@ -299,6 +329,16 @@ Where the host scans mail, the new maiad is started on the configuration
 the package's had. If it does not answer, the upgrade offers to put the
 package back at once, with rollback.sh (unattended, it does so without
 asking).
+
+When pkg has removed the maia package before the upgrade (pkg install or
+pkg upgrade can, as above), /usr/local/etc/maia still has its
+configuration: the deinstall step only deletes what is as shipped. The
+upgrade then carries on from what the package left, as it would after
+removing the package itself: maiad_enable in rc.conf says whether the host
+scans mail, the mail templates left are kept, and the configuration moves
+as above. There is no package to save, and rollback.sh can not put it
+back; pkg autoremove may then offer to remove packages maiad uses, as it no
+longer knows which the maia package needed, so check its list.
 
 
 From a Linux install from before 1.05
@@ -361,8 +401,9 @@ Undoing it
 
 The backup folder has rollback.sh, which removes the files the upgrade
 added, puts back every file it replaced, installs the saved maia package
-again if the upgrade removed it (pkg add), and starts what ran before: maiad,
-or the old service of an install from before 1.05:
+again if it was removed (pkg add), and locks it if it was locked, and
+starts what ran before: maiad, or the old service of an install from before
+1.05:
 
   sh /var/backups/maia-upgrade-<date>-<time>/rollback.sh
 
@@ -370,6 +411,9 @@ It also puts back a web interface from before 1.05 that the upgrade moved
 to the backup folder or upgraded (the old folder, or the old config.php),
 and sets maiad to start at boot or not, as it was. The packages the upgrade
 installed stay.
+
+When the upgrade stops before it is done, once it has changed something
+(an error, or Ctrl-C), it writes rollback.sh too, and says so.
 
 It does not touch the database. If the layout was upgraded, the dump in the
 same folder (database.sql or database.pgdump) is the way back.

@@ -11,23 +11,44 @@
 # maiad (/usr/local/sbin/maiad), its rc script (/usr/local/etc/rc.d/maiad),
 # maiad_enable, the vscan account and /var/maiad are where 1.05 has them.
 #
-# The upgrade removes the package (pkg delete), after saving it with pkg
-# create and marking the packages it depends on as wanted, so that pkg
-# autoremove does not take Postfix, ClamAV, SpamAssassin and the rest. It
-# moves the configuration to /usr/local/etc/maia-mailguard, leaves links at
-# the old places, and installs 1.05 for what the host uses.
+# Before anything is installed, the upgrade saves the package with pkg
+# create, copies its folders to the backup folder, and marks the packages it
+# depends on as wanted, so that pkg autoremove does not take Postfix, ClamAV,
+# SpamAssassin and the rest; a locked package is unlocked (rollback.sh locks
+# it again). pkg install may then remove the package itself: its port is
+# gone, and when pkg can not install something it depends on next to what
+# is installed (an old postgresql15-client, say), it drops the package
+# instead. Otherwise the upgrade removes it (pkg delete). It moves the configuration to
+# /usr/local/etc/maia-mailguard, leaves links at the old places, and
+# installs 1.05 for what the host uses.
+#
+# When pkg has removed the package already, before the upgrade (pkg_gone),
+# the upgrade carries on from what the package left in its folders: there is
+# nothing to save or remove, and rollback.sh can not put the package back.
 
 pkg_old_conf=/usr/local/etc/maia
 pkg_old_share=/usr/local/share/maia
 pkg_old_web=/usr/local/www/maia
 
-# package_find: what the package is. Sets pkg_label (maia-1.0.4_12) and
-# pkg_deps_count. The package has maiad and the scripts, which are upgraded
+# package_find: what the package is. Sets pkg_label (maia-1.0.4_12),
+# pkg_deps_count, and pkg_deps_missing, what it depends on that is not
+# installed (pkg upgrade can leave it so: a postgresql15-client replaced by a
+# newer one, while the package was locked). The package has maiad and the scripts, which are upgraded
 # whether they are in use or dormant (upgrade/roles.sh finds which); its web
 # interface is not upgraded (has_web=0): unused, it goes with the package.
 package_find() {
-    pkg_label=$(pkg query '%n-%v' maia)
-    pkg_deps_count=$(pkg query '%dn' maia | wc -l | tr -d ' ')
+    pkg_locked=0; pkg_deps_missing=
+    if [ "$pkg_gone" = 1 ]; then
+        pkg_label="maia 1.0.4"; pkg_deps_count=0
+    else
+        pkg_label=$(pkg query '%n-%v' maia)
+        pkg_deps_count=$(pkg query '%dn' maia | wc -l | tr -d ' ')
+        [ "$(pkg query '%k' maia)" = 1 ] && pkg_locked=1
+        for _d in $(pkg query '%dn' maia); do
+            pkg info -e "$_d" || pkg_deps_missing="$pkg_deps_missing $_d"
+        done
+        pkg_deps_missing=${pkg_deps_missing# }
+    fi
     has_scanner=1; has_scripts=1; has_web=0
     return 0
 }
@@ -35,16 +56,40 @@ package_find() {
 # package_announce: what removing the package means, for the announcement.
 package_announce() {
     warn "This is a big change: Maia here is $pkg_label, from the FreeBSD package."
-    echo "  - The package is removed (pkg delete maia). Before that it is saved with"
-    echo "    pkg create in the backup folder, and rollback.sh puts it back with pkg add."
+    if [ "$pkg_gone" = 1 ]; then
+        echo "  - The package is no longer installed. What it left in its folders is"
+        echo "    copied to the backup folder first; rollback.sh puts that back, but can"
+        echo "    not put the package back."
+    else
+        echo "  - The package is saved first, with pkg create in the backup folder, and"
+        echo "    rollback.sh puts it back with pkg add. Then it is removed (pkg delete"
+        echo "    maia)$( [ "$pkg_removed_by_install" = 1 ] && echo ', or by pkg install, which removes it (above)')."
+        if [ "$pkg_locked" = 1 ]; then
+            echo "  - It is locked (pkg lock): it is unlocked to be removed, and rollback.sh"
+            echo "    locks it again."
+        fi
+        if [ -n "$pkg_deps_missing" ]; then
+            echo "  - It depends on packages that are not installed: $pkg_deps_missing."
+            echo "    pkg install may try to install them, find that one clashes with a"
+            echo "    package installed, and remove the maia package instead; pkg's dry run"
+            echo "    does not show that. The upgrade carries on from the saved package"
+            echo "    either way."
+        fi
+    fi
     echo "  - The FreeBSD port and package (security/maia) no longer exist: they were"
     echo "    removed from the ports tree, so the package can not be installed again"
     echo "    from a repository, and pkg upgrade will not update Maia."
     echo "  - From now on Maia is updated from its source tree, by running its"
     echo "    installer (or upgrade/maia-upgrade.sh) from a newer one."
-    echo "  - The $pkg_deps_count packages it depends on, Postfix, ClamAV and SpamAssassin"
-    echo "    among them, are marked as wanted (pkg set -A 0), so that pkg autoremove"
-    echo "    does not remove them with it."
+    if [ "$pkg_gone" = 1 ]; then
+        echo "  - Which packages it depended on is not known any more: pkg autoremove may"
+        echo "    offer to remove some that maiad and the scripts use. Check its list"
+        echo "    before saying yes to it."
+    else
+        echo "  - The $pkg_deps_count packages it depends on, Postfix, ClamAV and SpamAssassin"
+        echo "    among them, are marked as wanted (pkg set -A 0), so that pkg autoremove"
+        echo "    does not remove them with it$( [ -n "$pkg_deps_missing" ] && echo ' (those installed)')."
+    fi
     echo "  - The packages this version of maiad and its scripts need are installed"
     echo "    with pkg install (freebsd/scripts/scanner-packages.sh); that can upgrade"
     echo "    packages already installed. No database server is installed."
@@ -59,22 +104,30 @@ package_announce() {
     fi
     echo "  - maiad keeps its place, the vscan account and /var/maiad."
     echo "    pkg may say to remove the vscan account by hand: don't, maiad still uses it."
-    if [ "$role_scan" = 1 ]; then
+    if [ "$role_scan" = 1 ] && [ "$pkg_gone" = 0 ]; then
         echo "  - The new maiad is started on the configuration it had. If it does not"
         echo "    answer, the upgrade offers to put $pkg_label back."
+    elif [ "$role_scan" = 1 ]; then
+        echo "  - The new maiad is started on the configuration it had."
     fi
 }
 
-# package_remove: saves the package, marks what it depends on as wanted,
-# removes it, and moves its configuration to the 1.05 places, leaving links.
-package_remove() {
+# package_save: before anything is installed, the package saved with pkg
+# create, its folders copied to the backup folder, and the packages it
+# depends on marked as wanted; a locked package is unlocked, to be removed.
+# Of a package pkg has removed, only what it left in its folders is copied.
+pkg_saved=0
+package_save() {
     make_backup
-    stage "Saving and removing the $pkg_label package"
-    if pkg create -o "$backup" maia >/dev/null && ls "$backup"/maia-*.pkg >/dev/null 2>&1; then
-        ok "saved as $(ls "$backup"/maia-*.pkg)"
-    else
-        fail "pkg create could not save the package: nothing was removed"
-        return 1
+    stage "Saving $pkg_label"
+    if [ "$pkg_gone" = 0 ]; then
+        if pkg create -o "$backup" maia >/dev/null && ls "$backup"/maia-*.pkg >/dev/null 2>&1; then
+            ok "saved as $(ls "$backup"/maia-*.pkg)"
+        else
+            rm -rf "$backup"; backup_made=0
+            fail "pkg create could not save the package: nothing was changed"
+            return 1
+        fi
     fi
     # everything in its folders, as it is now
     for d in "$pkg_old_conf" "$pkg_old_share" "$pkg_old_web"; do
@@ -84,6 +137,8 @@ package_remove() {
             echo "$d" >>"$backup/dirs.txt"
         fi
     done
+    ok "its folders are copied to $backup/files"
+    [ "$pkg_gone" = 1 ] && { pkg_saved=1; return 0; }
     # what it depends on stays: each one installed only for the package is
     # marked as wanted (the list is in the backup folder)
     : >"$backup/packages-marked.txt"
@@ -93,11 +148,27 @@ package_remove() {
         fi
     done
     ok "the $pkg_deps_count packages it depends on are marked as wanted ($(wc -l <"$backup/packages-marked.txt" | tr -d ' ') of them had been installed only for it)"
-    if ! pkg delete -y maia; then
-        fail "pkg delete maia failed"
-        return 1
+    if [ "$(pkg query '%k' maia)" = 1 ]; then
+        pkg unlock -y maia >/dev/null && : >"$backup/maia-locked" \
+            && ok "it is unlocked, to be removed (rollback.sh locks it again)"
     fi
-    ok "$pkg_label is removed"
+    pkg_saved=1
+    return 0
+}
+
+# package_remove: removes the package, unless pkg install has, and moves its
+# configuration to the 1.05 places, leaving links.
+package_remove() {
+    if pkg info -e maia; then
+        stage "Removing $pkg_label"
+        if ! pkg delete -y maia; then
+            fail "pkg delete maia failed"
+            return 1
+        fi
+        ok "$pkg_label is removed"
+    elif [ "$pkg_gone" = 0 ]; then
+        ok "pkg install removed $pkg_label already (it is saved in $backup)"
+    fi
 
     stage "Moving the configuration to $conf_dir"
     make_dirs "$conf_dir"
@@ -109,9 +180,11 @@ package_remove() {
     done
     # A mail template changed here (unlike its .dist) is kept; this version
     # goes beside it as .pkgnew. The others are replaced by this version's.
+    # (Where pkg removed the package, the templates left are the changed ones:
+    # it deleted those like their .dist, and the .dist too.)
     for f in "$backup/files$pkg_old_conf"/templates/*.tpl; do
         [ -f "$f" ] || continue
-        if [ -f "$f.dist" ] && ! cmp -s "$f" "$f.dist"; then
+        if [ "$pkg_gone" = 1 ] || { [ -f "$f.dist" ] && ! cmp -s "$f" "$f.dist"; }; then
             make_dirs "$templates_dir"
             cp -p "$f" "$templates_dir/$(basename "$f")" && echo "$templates_dir/$(basename "$f")" >>"$backup/new.txt"
         fi

@@ -138,3 +138,117 @@ web_restart() {
     fi
     return 0
 }
+
+# pkg_plan FUNCTION...: what the package lines in these functions would have
+# pkg do, without doing it. Each "pkg install" in them is run as "pkg install
+# -n" (pkg's dry run); nothing else in them runs, as PATH has only that pkg
+# in it. Sets pkg_removes, the packages pkg would remove, and
+# pkg_plan_locked, the locked packages it would have to change (names, one a
+# line).
+pkg_plan() {
+    _real=$(command -v pkg)
+    mkdir -p "$tmp/dry"
+    cat >"$tmp/dry/pkg" <<PKG
+#!/bin/sh
+[ "\$1" = install ] || exit 0
+shift
+_a=
+for _x in "\$@"; do [ "\$_x" = -y ] || _a="\$_a \$_x"; done
+$_real install -n \$_a >>"$tmp/pkg-plan" 2>&1 </dev/null
+exit 0
+PKG
+    chmod 755 "$tmp/dry/pkg"
+    : >"$tmp/pkg-plan"
+    for _f in "$@"; do
+        ( PATH=$tmp/dry; "$_f" ) >/dev/null 2>&1
+    done
+    pkg_removes=$(awk '/to be REMOVED:/ { r = 1; next }
+                       r && /^[ \t]+[^ \t]/ { sub(/^[ \t]+/, ""); sub(/:.*/, ""); print; next }
+                       { r = 0 }' "$tmp/pkg-plan" | sort -u)
+    pkg_plan_locked=$(sed -n 's/^\(pkg: \)\{0,1\}\([^ ]*\) is locked and may not be modified.*/\2/p' "$tmp/pkg-plan" \
+        | sed 's/-[^-]*$//' | sort -u)
+    return 0
+}
+
+# pkg_verdict STOP: what the plan means. Packages pkg would remove stop the
+# upgrade (maia aside, in package mode: the upgrade removes it anyway, and
+# has saved it); so do locked packages it would have to change, unless the
+# person goes on and leaves them locked (pkg_locked_ok). STOP is what the
+# upgrade says when it stops.
+pkg_locked_ok=0; pkg_removed_by_install=0
+pkg_verdict() {
+    _removes=$pkg_removes; _locked=$pkg_plan_locked
+    if [ "${from_package:-0}" = 1 ]; then
+        echo "$pkg_removes" | grep -q -x maia && pkg_removed_by_install=1
+        _removes=$(echo "$pkg_removes" | grep -v -x maia)
+        _locked=$(echo "$pkg_plan_locked" | grep -v -x maia)
+    fi
+    if [ -n "$_removes" ]; then
+        fail "pkg install would remove these packages, which the upgrade does not mean to remove:"
+        echo "$_removes" | sed 's/^/  /' >&2
+        fail "pkg install -n with the lists in freebsd/scripts/scanner-packages.sh and"
+        fail "web-packages.sh shows why. $1."
+        exit 1
+    fi
+    if [ -n "$_locked" ] && [ "$pkg_locked_ok" = 0 ]; then
+        warn "These packages are locked (pkg lock), and pkg install would have to change them:"
+        echo "$_locked" | sed 's/^/  /'
+        echo "pkg leaves them as they are, and then does not install what needs them changed."
+        if [ "$UNATTENDED" = 1 ]; then
+            fail "unlock them (pkg unlock -y NAME), then run the upgrade again. $1."
+            exit 1
+        fi
+        ask "Stop here, to unlock them first (Enter), or go on and leave them locked (g)?"
+        read -r answer || answer=
+        case "$answer" in
+        [gG]*) pkg_locked_ok=1 ;;
+        *) fail "unlock them (pkg unlock -y NAME), then run the upgrade again. $1."; exit 1 ;;
+        esac
+    fi
+    if [ "$pkg_removed_by_install" = 1 ]; then
+        warn "pkg install would remove the maia package itself: its port is gone, so pkg"
+        warn "can not upgrade it. It is saved before anything is installed."
+    elif [ -z "$_removes$_locked" ]; then
+        ok "pkg would remove nothing, and change no locked package"
+    fi
+    return 0
+}
+
+# pkg_guard FUNCTION: on FreeBSD, what pkg would do is checked again just
+# before the package lines run, and the packages installed are listed, for
+# pkg_after
+pkg_guard() {
+    [ "$OS" = freebsd ] || return 0
+    pkg_plan "$1"
+    pkg_verdict "$nothing"
+    pkg query '%n' | sort >"$tmp/pkg-before"
+}
+
+# pkg_after: what pkg removed, once the package lines have run. pkg's dry run
+# can not see every removal: only once it has downloaded the packages does
+# pkg compare their files with those installed. When two clash it plans
+# again, and may then remove an installed package that is not in the
+# repository, with no question asked under -y. That happened to the maia
+# package on a host where it still depended on postgresql15-client, which
+# clashed with the postgresql18-client installed. Each package removed other
+# than maia is named, and listed in packages-removed.txt in the backup
+# folder.
+pkg_after() {
+    [ "$OS" = freebsd ] && [ -f "$tmp/pkg-before" ] || return 0
+    pkg query '%n' | sort >"$tmp/pkg-now"
+    _gone=$(comm -23 "$tmp/pkg-before" "$tmp/pkg-now")
+    rm -f "$tmp/pkg-before"
+    [ -n "$_gone" ] || return 0
+    if [ "${from_package:-0}" = 1 ] && echo "$_gone" | grep -q -x maia; then
+        warn "pkg install removed the maia package: it could not install what the package"
+        warn "depends on${pkg_deps_missing:+ ($pkg_deps_missing)} next to what is installed. It is saved in"
+        warn "$backup; the upgrade carries on."
+        _gone=$(echo "$_gone" | grep -v -x maia)
+    fi
+    [ -n "$_gone" ] || return 0
+    warn "pkg install removed these packages, which its dry run had not shown:"
+    echo "$_gone" | sed 's/^/  /'
+    warn "pkg's output above says why (look for \"conflicts with\")"
+    [ "${backup_made:-0}" = 1 ] && echo "$_gone" >>"$backup/packages-removed.txt"
+    return 0
+}
