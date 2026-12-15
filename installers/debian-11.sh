@@ -140,7 +140,8 @@ chown -R maia:clamav /var/lib/maia/tmp
 chmod 2775 /var/lib/maia/tmp
 
 mkdir -p /etc/maia
-cp maia.conf maiad.conf /etc/maia/
+# they hold the database password: root's, readable by the maia account
+install -o root -g maia -m 640 maia.conf maiad.conf /etc/maia/
 
 stage "Installing maiad's helper programs"
 # maiad helpers
@@ -226,7 +227,8 @@ done
 
 chmod 775 /var/www/html/maia/themes/*/compiled
 chown maia:www-data /var/www/html/maia/themes/*/compiled
-cp config.php /var/www/html/maia/
+# it holds the database password: root's, readable by the web server's PHP
+install -o root -g www-data -m 640 config.php /var/www/html/maia/config.php
 mkdir /var/www/cache
 chown www-data:maia /var/www/cache
 chmod 775 /var/www/cache

@@ -140,7 +140,8 @@ chown -R maia:virusgroup /var/lib/maia/tmp
 chmod 2775 /var/lib/maia/tmp
 
 mkdir -p /etc/maia
-cp maia.conf maiad.conf /etc/maia/
+# they hold the database password: root's, readable by the maia account
+install -o root -g maia -m 640 maia.conf maiad.conf /etc/maia/
 cp ${OS}/extras/maiad.service /etc/systemd/system/
 
 # 7-Zip: maiad unpacks 7z, xz, lzma, zst and ISO files with it ($sevenzip)
@@ -228,7 +229,8 @@ done
 
 chmod 775 /var/www/html/maia/themes/*/compiled
 chown apache:maia /var/www/html/maia/themes/*/compiled
-cp config.php /var/www/html/maia/
+# it holds the database password: root's, readable by the web server's PHP
+install -o root -g apache -m 640 config.php /var/www/html/maia/config.php
 mkdir /var/www/cache
 chown apache:maia /var/www/cache
 chmod 775 /var/www/cache

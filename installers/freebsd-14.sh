@@ -96,8 +96,8 @@ chmod 2775 /var/maiad/tmp
 chown -R vscan:vscan /var/maiad
 
 mkdir -p /usr/local/etc/maia-mailguard/
-cp maia.conf /usr/local/etc/maia-mailguard/maia.conf 
-cp maiad.conf /usr/local/etc/maia-mailguard/maiad.conf
+# they hold the database password: root's, readable by the vscan account
+install -o root -g vscan -m 640 maia.conf maiad.conf /usr/local/etc/maia-mailguard/
 cp ${OS}/etc/maiad.rc /usr/local/etc/rc.d/maiad
 
 # install mysql server if called for -
@@ -169,7 +169,8 @@ done
 
 chmod 775 /usr/local/www/maia-mailguard/themes/*/compiled
 chown -R vscan:www /usr/local/www/maia-mailguard/themes/*/compiled
-cp config.php /usr/local/www/maia-mailguard
+# it holds the database password: root's, readable by PHP-FPM (www)
+install -o root -g www -m 640 config.php /usr/local/www/maia-mailguard/config.php
 mkdir -p /var/www/cache
 chmod 775 /var/www/cache
 chown www:www /var/www/cache

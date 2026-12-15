@@ -115,7 +115,8 @@ done
 
 chmod 775 /var/www/html/maia/themes/*/compiled
 chown www-data:www-data /var/www/html/maia/themes/*/compiled
-cp config.php /var/www/html/maia/
+# it holds the database password: root's, readable by the web server's PHP
+install -o root -g www-data -m 640 config.php /var/www/html/maia/config.php
 mkdir /var/www/cache
 chown -R www-data.www-data /var/www/cache
 chmod 775 /var/www/cache
