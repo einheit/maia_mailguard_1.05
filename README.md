@@ -26,7 +26,7 @@ To install Maia as superuser:
 
  ...and follow the prompts
 
-To upgrade a host that has Maia 1.05 already, or Maia 1.0.4 from the FreeBSD package, run its installer from the newer source tree in the same way: it finds the install and upgrades it, keeping configuration files and the templates and themes changed on the host. See docs/upgrade.txt.
+To upgrade a host that has Maia 1.05 already, Maia 1.0.4 from the FreeBSD package, or a Linux install from before 1.05, run its installer from the newer source tree in the same way: it finds the install and upgrades it, keeping configuration files and the templates and themes changed on the host. See docs/upgrade.txt.
 
 ![maia login page](https://github.com/einheit/maia-screenshots/blob/master/maia_105_login.png "maia login page")
 

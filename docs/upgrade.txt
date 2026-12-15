@@ -14,7 +14,9 @@ upgrade can also be run by itself, the same way:
   sh upgrade/maia-upgrade.sh
 
 Maia 1.0.4 installed from the FreeBSD package (security/maia) is upgraded
-the same way, with more to it: see "From the FreeBSD package" below.
+the same way, with more to it: see "From the FreeBSD package" below. So is
+a Linux install laid out as before 1.05: see "From a Linux install from
+before 1.05".
 
 
 What it does
@@ -132,12 +134,72 @@ not answer, the upgrade offers to put the package back at once, with
 rollback.sh (unattended, it does so without asking).
 
 
+From a Linux install from before 1.05
+-------------------------------------
+
+On Linux, the upgrade also upgrades an install of Maia from before 1.05
+(1.0.x, 1.04x), laid out by hand as the documentation of its time said,
+for instance:
+
+  /usr/local/sbin/amavisd-maia   the daemon (or maiad)
+  /etc/amavisd.conf              its configuration (or /etc/maiad.conf)
+  /etc/maia.conf                 the scripts' configuration
+  /var/amavisd/maia/scripts      the scripts
+  /var/amavisd/maia/templates    the mail templates
+  amavisd.service, or /etc/init.d/amavisd, which starts the daemon
+
+No two of these installs need be alike, so the upgrade first looks for each
+of these paths: in the service that starts the daemon, in maia.conf's
+$script_dir and $template_dir, and in the usual places. It shows what it
+found, and each path is kept, corrected or left out (-) before anything
+happens. To see what it finds without changing anything:
+
+  sh upgrade/maia-upgrade.sh --find
+
+Then it checks, with this version's configtest.pl, that the Perl modules and
+programs this version requires are installed, and stops having changed
+nothing if one is missing: the upgrade installs no packages, so install
+what it lists, then run it again.
+
+Besides what an upgrade of 1.05 does, it then:
+
+- moves the daemon's configuration and maia.conf, as they are, to
+  /etc/maia/maiad.conf and /etc/maia/maia.conf, with .pkgnew files beside
+  them; and the mail templates to /var/lib/maia/templates, where one that
+  is not as Maia shipped it is kept, with this version's as .pkgnew;
+- installs this version's maiad as /usr/local/sbin/maiad, and the scripts
+  in /var/lib/maia/scripts;
+- leaves a link at each old place (the old daemon's too), so that paths in
+  the configuration, cron jobs and other scripts keep working;
+- stops and disables the old service, and installs and enables
+  maiad.service instead. When maiad.conf has maiad run as another account
+  than maia, or keeps its pid file elsewhere, a drop-in,
+  /etc/systemd/system/maiad.service.d/from-earlier-maia.conf, says so.
+
+The daemon account and its home stay what the configuration says.
+
+A web interface from before 1.05 is left as it is: its config.php connects
+to the database with a PEAR DB string ("mysql://user:password@..."), and
+the 1.05 web interface's code connects in another way. The upgrade says
+so. To have the 1.05 web interface, install it separately, for instance
+with installers/debian-13-web-only.sh on another host, or move the old
+folder away and run the installer for this system. The same is true of a
+1.05 host whose config.php is still the older kind: its web interface is
+left as it is.
+
+The new maiad is started on the configuration the old one had. If it does
+not answer, the upgrade offers to put the old install back at once, with
+rollback.sh (unattended, it does so without asking), which also enables the
+old service again.
+
+
 Undoing it
 ----------
 
 The backup folder has rollback.sh, which removes the files the upgrade
 added, puts back every file it replaced, installs the saved maia package
-again if the upgrade removed it (pkg add), and restarts maiad:
+again if the upgrade removed it (pkg add), and starts what ran before: maiad,
+or the old service of an install from before 1.05:
 
   sh /var/backups/maia-upgrade-<date>-<time>/rollback.sh
 
@@ -163,7 +225,18 @@ has the program for it), and a line
 
   UPGRADE_PACKAGE
 
-to upgrade from the FreeBSD package, which removes it. Without these lines the upgrade stops having
+to upgrade from the FreeBSD package, which removes it.
+
+For a Linux install from before 1.05, nothing is guessed: installer.tmpl
+gives each path, and one it does not give is none:
+
+  LEGACY_MAIAD=/usr/local/sbin/amavisd-maia
+  LEGACY_MAIAD_CONF=/etc/amavisd.conf
+  LEGACY_MAIA_CONF=/etc/maia.conf
+  LEGACY_SCRIPTS=/var/amavisd/maia/scripts
+  LEGACY_TEMPLATES=/var/amavisd/maia/templates
+  LEGACY_SERVICE=amavisd.service
+  LEGACY_WEB=/var/www/html/maia Without these lines the upgrade stops having
 changed nothing. The other lines of installer.tmpl are not needed for an
 upgrade.
 

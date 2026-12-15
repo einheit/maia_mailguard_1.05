@@ -9,6 +9,8 @@
 #   sh upgrade/maia-upgrade.sh              upgrade, after asking
 #   sh upgrade/maia-upgrade.sh --installed  only say whether Maia is installed
 #                                           here: exit 0 if it is, 1 if not
+#   sh upgrade/maia-upgrade.sh --find       only show where the files of a Linux
+#                                           install from before 1.05 seem to be
 #
 # What it does, in this order:
 #
@@ -37,6 +39,12 @@
 # more to it: the package is saved and removed, the packages it depends on are
 # kept, the packages 1.05 needs are installed, and its files move to the 1.05
 # places, with links left at the old ones. See upgrade/freebsd-package.sh.
+#
+# So is a Linux install from before 1.05, laid out by hand: each of its paths
+# is confirmed first (or given in installer.tmpl), the Perl modules this
+# version needs are checked, and its files move to the 1.05 places, with
+# links left at the old ones; maiad.service takes over from its service. See
+# upgrade/linux-legacy.sh.
 #
 # Unattended (MAIA_INSTALL_UNATTENDED=1): nothing is asked. installer.tmpl
 # has to have a line UPGRADE, a line UPGRADE_DB too when the database
@@ -86,12 +94,24 @@ esac
 maiad_bin=/usr/local/sbin/maiad
 scripts_src=${OS}/maia_scripts
 
+# A web interface's config.php from before 1.05, which connects to the
+# database with a PEAR DB string ("mysql://user:password@...") in
+# $maia_sql_dsn, where 1.05's has a PDO one ("mysql:host=...")
+legacy_web_config() {
+    grep -E "^[[:space:]]*[\$]maia_sql_dsn[[:space:]]*=[[:space:]]*['\"][a-z0-9]+://" "$1" >/dev/null 2>&1
+}
+
 # What this host has.
 has_scanner=0; has_web=0; has_scripts=0; has_cron=0
 if [ -f "$conf_dir/maiad.conf" ] && { [ -e "$maiad_bin" ] || { [ -n "$maiad_old" ] && [ -e "$maiad_old" ]; }; }; then
     has_scanner=1
 fi
-[ -f "$web_dir/config.php" ] && has_web=1
+# (a config.php from before 1.05 is left as it is: the web interface's
+# code would not work with it)
+web_left=
+if [ -f "$web_dir/config.php" ]; then
+    if legacy_web_config "$web_dir/config.php"; then web_left=$web_dir; else has_web=1; fi
+fi
 [ -d "$scripts_dir" ] && [ -f "$conf_dir/maia.conf" ] && has_scripts=1
 
 # Maia 1.0.4 from the FreeBSD package (security/maia) keeps its files
@@ -108,8 +128,17 @@ if [ "$OS" = freebsd ]; then
     fi
 fi
 
+# A Linux install from before 1.05: upgrade/linux-legacy.sh
+legacy=0
+if [ "$OS" = linux ]; then
+    . ./upgrade/linux-legacy.sh
+    if [ $((has_scanner + has_scripts)) = 0 ] && legacy_present; then
+        legacy=1
+    fi
+fi
+
 installed=0
-[ $((has_scanner + has_web + has_scripts + old_package + old_layout)) -gt 0 ] && installed=1
+[ $((has_scanner + has_web + has_scripts + old_package + old_layout + legacy)) -gt 0 ] && installed=1
 
 if [ "${1:-}" = --installed ]; then
     [ "$installed" = 1 ]
@@ -273,6 +302,23 @@ config() {
     cmp -s "$tmp/config" "$2" || pkgnew "$tmp/config" "$2"
 }
 
+# rollback_start: how rollback.sh starts what ran before the upgrade
+rollback_start() {
+    if [ "${from_legacy:-0}" = 1 ] && [ "$has_scanner" = 1 ]; then
+        echo 'systemctl disable maiad.service 2>/dev/null'
+        if [ -n "$lg_service" ] && [ "$lg_service" != maiad.service ]; then
+            echo "systemctl enable $lg_service"
+            [ "$was_running" = 1 ] && echo "systemctl start $lg_service"
+        elif [ "$was_running" = 1 ]; then
+            echo 'systemctl enable maiad.service'
+            echo 'systemctl start maiad.service'
+        fi
+    elif [ "$was_running" = 1 ]; then
+        [ "$OS" = freebsd ] && echo 'service maiad onestart' || echo 'systemctl start maiad'
+    fi
+    return 0
+}
+
 # write_rollback: the backup folder's rollback.sh, which removes what the
 # upgrade added, puts back what it replaced, and the maia package if it was
 # removed, and restarts maiad.
@@ -296,7 +342,7 @@ for p in maia-*.pkg; do
     [ -f "\$p" ] && pkg add -M "\$p"
 done
 $( [ "$OS" = linux ] && [ "$has_scanner" = 1 ] && echo 'systemctl daemon-reload' )
-$( [ "$was_running" = 1 ] && { [ "$OS" = freebsd ] && echo 'service maiad onestart' || echo 'systemctl start maiad'; } )
+$( rollback_start )
 echo "put back what the upgrade replaced"
 ROLLBACK
     chmod 700 "$backup/rollback.sh"
@@ -304,6 +350,17 @@ ROLLBACK
 
 tmp=$(mktemp -d) || exit 1
 trap 'rm -rf "$tmp"' EXIT
+
+# --find: what the upgrade would take a Linux install from before 1.05 to
+# be, before asking
+if [ "${1:-}" = --find ]; then
+    [ "$legacy" = 1 ] || { echo "no Linux install from before 1.05 here" >&2; exit 1; }
+    legacy_find
+    for k in maiad maiad_conf maia_conf scripts templates service web; do
+        echo "$k=$(legacy_get "$k")"
+    done
+    exit 0
+fi
 
 # ------------------------------------------------------------ 1. what is here
 
@@ -344,8 +401,29 @@ elif [ "$old_layout" = 1 ]; then
     exit 1
 fi
 
+# A Linux install from before 1.05: where its files are, confirmed
+from_legacy=0
+if [ "$legacy" = 1 ]; then
+    from_legacy=1
+    echo "Its files are laid out as before 1.05 (Maia 1.0.x or 1.04x)."
+    if [ "$UNATTENDED" = 1 ] && ! in_tmpl UPGRADE; then
+        fail "unattended install, and installer.tmpl has no line UPGRADE: nothing was changed"
+        fail "add a line UPGRADE, and the LEGACY_ paths, to installer.tmpl (see docs/upgrade.txt)"
+        exit 1
+    fi
+    legacy_find
+    legacy_confirm
+    [ -n "$lg_web" ] && web_left=$lg_web
+    lg_user=; lg_group=; lg_pid=
+    [ -n "$lg_maiad_conf" ] && legacy_daemon_settings
+    legacy_check_modules
+fi
+
 daemon_user=
-if [ "$from_package" = 1 ]; then
+if [ "$from_legacy" = 1 ]; then
+    daemon_user=$lg_user
+    [ -z "$daemon_user" ] && [ -n "$lg_scripts" ] && daemon_user=$(user_of "$lg_scripts")
+elif [ "$from_package" = 1 ]; then
     daemon_user=$(setting "$pkg_old_conf/maiad.conf" daemon_user)
 elif [ "$has_scanner" = 1 ]; then
     daemon_user=$(setting "$conf_dir/maiad.conf" daemon_user)
@@ -354,14 +432,19 @@ if [ -z "$daemon_user" ] && [ "$has_scripts" = 1 ]; then
     daemon_user=$(user_of "$scripts_dir")
 fi
 if [ "$has_scripts" = 1 ] && [ "$from_package" = 0 ]; then
+    where=$scripts_dir
+    [ "$from_legacy" = 1 ] && where=$lg_scripts
     if { [ -n "$daemon_user" ] && crontab -l -u "$daemon_user" 2>/dev/null; cat /etc/crontab /etc/cron.d/* 2>/dev/null; } \
-            | grep -v '^[[:space:]]*#' | grep -q "$scripts_dir"; then
+            | grep -v '^[[:space:]]*#' | grep -q "$where"; then
         has_cron=1
     fi
 fi
 
 echo "It has:"
-if [ "$from_package" = 1 ]; then
+if [ "$from_legacy" = 1 ]; then
+    [ "$has_scanner" = 1 ] && echo "  - the scanner, $lg_maiad ($lg_maiad_conf), running as ${daemon_user:-?}"
+    [ "$has_scripts" = 1 ] && echo "  - the scripts ($lg_scripts)$( [ "$has_cron" = 1 ] && echo ', which cron runs')"
+elif [ "$from_package" = 1 ]; then
     [ "$has_scanner" = 1 ] && echo "  - the scanner, maiad ($pkg_old_conf/maiad.conf), running as $daemon_user"
     echo "  - the scripts ($pkg_old_share/scripts)$( [ "$has_cron" = 1 ] && echo ', which cron runs')"
 else
@@ -369,6 +452,7 @@ else
     [ "$has_scripts" = 1 ] && echo "  - the scripts ($scripts_dir)$( [ "$has_cron" = 1 ] && echo ', which cron runs')"
 fi
 [ "$has_web" = 1 ] && echo "  - the web interface ($web_dir)"
+[ -n "$web_left" ] && echo "  - a web interface from before 1.05 ($web_left), which is left as it is"
 echo "Only what it has is upgraded."
 
 if [ "$UNATTENDED" = 1 ] && ! in_tmpl UPGRADE; then
@@ -392,6 +476,10 @@ db_conf=$conf_dir/maia.conf
 dbtool=$scripts_src/maiadbtool.pl
 if [ "$from_package" = 1 ]; then
     db_conf=$pkg_old_conf/maia.conf
+elif [ "$from_legacy" = 1 ]; then
+    db_conf=$lg_maia_conf
+fi
+if [ "$from_package" = 1 ] || [ "$from_legacy" = 1 ]; then
     dbtool=$tmp/maiadbtool.pl
     sed "s|$conf_dir/maia.conf|$db_conf|g" "$scripts_src/maiadbtool.pl" >"$dbtool"
 fi
@@ -456,6 +544,7 @@ fi
 
 stage "What the upgrade does"
 [ "$from_package" = 1 ] && package_announce && echo
+[ "$from_legacy" = 1 ] && legacy_announce && echo
 echo "Maia on this host is upgraded to the version in this source tree:"
 [ "$has_scanner" = 1 ] && echo "  - maiad is replaced (and restarted, if it is running)"
 [ "$has_scripts" = 1 ] && echo "  - the scripts in $scripts_dir are replaced"
@@ -494,7 +583,21 @@ fi
 # maiad is started again afterwards if it was running, or is set to start
 # at boot
 was_running=0
-if [ "$has_scanner" = 1 ]; then
+if [ "$from_legacy" = 1 ]; then
+    # its own service: maiad.service starts maiad afterwards if it ran, or
+    # was set to start at boot
+    if [ "$has_scanner" = 1 ] && [ -n "$lg_service" ]; then
+        if systemctl -q is-active "$lg_service" 2>/dev/null; then
+            was_running=1
+            stage "Stopping $lg_service"
+            systemctl stop "$lg_service" || warn "$lg_service did not stop cleanly"
+        elif systemctl -q is-enabled "$lg_service" 2>/dev/null; then
+            was_running=1
+        fi
+    elif [ "$has_scanner" = 1 ]; then
+        was_running=1
+    fi
+elif [ "$has_scanner" = 1 ]; then
     if maiad_running; then
         was_running=1
         stage "Stopping maiad"
@@ -553,6 +656,8 @@ if [ "$upgrade_db" = 1 ]; then
         exit 1
     fi
 fi
+
+[ "$from_legacy" = 1 ] && legacy_move
 
 if [ "$from_package" = 1 ] && ! package_remove; then
     if pkg info -e maia; then
@@ -625,7 +730,10 @@ if [ "$has_web" = 1 ]; then
     comm -23 "$tmp/web-here" "$tmp/web" | grep -v -x -e config.php -e '.*\.pkgnew' >"$tmp/web-extra"
 fi
 
-if [ "$has_scanner" = 1 ] && [ "$OS" = linux ] && grep -q -x "$service_file" "$backup/replaced.txt" 2>/dev/null; then
+[ "$from_legacy" = 1 ] && legacy_service
+
+if [ "$has_scanner" = 1 ] && [ "$OS" = linux ] \
+        && grep -q -x "$service_file" "$backup/replaced.txt" "$backup/new.txt" 2>/dev/null; then
     systemctl daemon-reload
 fi
 
@@ -648,20 +756,23 @@ if [ "$has_scanner" = 1 ] && [ "$was_running" = 1 ]; then
     fi
 fi
 
-# From the package, a maiad that does not answer on the configuration it had
-# is a reason to go back to 1.0.4: unattended at once, otherwise if wanted.
-if [ "$answers" = no ] && [ "$from_package" = 1 ]; then
+# From the package or a layout from before 1.05, a maiad that does not
+# answer on the configuration it had is a reason to go back: unattended at
+# once, otherwise if wanted.
+if [ "$answers" = no ] && { [ "$from_package" = 1 ] || [ "$from_legacy" = 1 ]; }; then
     write_rollback
+    what="the earlier install"
+    [ "$from_package" = 1 ] && what=$pkg_label
     back=1
     if [ "$UNATTENDED" != 1 ]; then
-        ask "Put $pkg_label back now? (Y/n)"
+        ask "Put $what back now? (Y/n)"
         read -r answer || answer=
         case "$answer" in [nN]*) back=0 ;; esac
     fi
     if [ "$back" = 1 ]; then
-        stage "Putting $pkg_label back"
+        stage "Putting $what back"
         sh "$backup/rollback.sh"
-        fail "the upgrade is undone, and $pkg_label is back; maiad's log says why it did not answer"
+        fail "the upgrade is undone, and $what is back; maiad's log says why it did not answer"
         exit 1
     fi
 fi
@@ -697,6 +808,15 @@ fi
 
 write_rollback
 
+if [ "$from_legacy" = 1 ]; then
+    echo "Maia's files are in the 1.05 places now; links are left at the old ones."
+    [ -n "$lg_service" ] && [ "$lg_service" != maiad.service ] && [ "$has_scanner" = 1 ] \
+        && echo "maiad.service starts maiad; $lg_service is disabled."
+fi
+if [ -n "$web_left" ]; then
+    warn "The web interface in $web_left is from before 1.05, and was left as it is."
+    echo "To have the 1.05 web interface, install it separately (docs/upgrade.txt)."
+fi
 if [ "$from_package" = 1 ]; then
     echo "$pkg_label was removed: it is saved as $(ls "$backup"/maia-*.pkg)."
     echo "The configuration is in $conf_dir; links are left at $pkg_old_conf and $pkg_old_share."
