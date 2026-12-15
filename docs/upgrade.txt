@@ -2,9 +2,11 @@ Upgrading Maia Mailguard 1.05
 =============================
 
 To upgrade a host that has Maia Mailguard 1.05, run the installer for its
-system from the top of the new source tree, as for an install:
+system from the top of the new source tree, as for an install (./install
+runs it):
 
-  bash installers/debian-12.sh          (FreeBSD: sh installers/freebsd-15.sh)
+  bash installers/debian-12.sh          (FreeBSD: sh installers/freebsd-15.sh,
+                                         OpenBSD: sh installers/openbsd.sh)
 
 The installer finds Maia installed already and upgrades it instead of
 installing over it. It goes no further than the upgrade: the questions of
@@ -70,7 +72,7 @@ What it does
    defaults do.
 
    The mail templates, the web interface's themes, maiad's systemd unit or
-   FreeBSD rc script, and the SpamAssassin files Maia brings (clamav.cf and
+   FreeBSD or OpenBSD rc script, and the SpamAssassin files Maia brings (clamav.cf and
    sanesecurity.cf) are replaced only when they are as Maia shipped them:
    their checksum is one of those in upgrade/shipped-checksums.txt. One
    that was changed on this host is kept, and this version's goes beside it
