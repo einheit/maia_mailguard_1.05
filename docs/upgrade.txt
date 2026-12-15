@@ -7,9 +7,10 @@ system from the top of the new source tree, as for an install:
   bash installers/debian-12.sh          (FreeBSD: sh installers/freebsd-15.sh)
 
 The installer finds Maia installed already and upgrades it instead of
-installing over it. It goes no further than the upgrade: packages are not
-installed or updated, and the questions of an install are not asked. The
-upgrade can also be run by itself, the same way:
+installing over it. It goes no further than the upgrade: the questions of
+an install are not asked, and only what this version needs that is missing
+here is installed (see "What this version needs"). The upgrade can also be
+run by itself, the same way:
 
   sh upgrade/maia-upgrade.sh
 
@@ -32,7 +33,11 @@ What it does
    uses, and each role can be corrected before anything happens: see
    "Roles" below.
 
-2. If the host has maia.conf, it asks maiadbtool.pl --check-layout whether
+2. It finds what this version needs that is missing here, to install it
+   first, as this system's installer installs it: see "What this version
+   needs" below.
+
+3. If the host has maia.conf, it asks maiadbtool.pl --check-layout whether
    the database has the current layout. If it does not, the upgrade stops,
    shows what upgrading the layout takes, and asks whether to do it as part
    of the upgrade, after a dump of the database into the backup folder
@@ -41,26 +46,28 @@ What it does
    and the Maia scripts on the other hosts first, and upgrade them too. If
    the layout is not upgraded, nothing else is.
 
-3. It says what it will do, and asks before doing it.
+4. It says what it will do, and asks before doing it.
 
-4. It copies everything it replaces to a new folder,
-   /var/backups/maia-upgrade-<date>-<time>.
+5. It installs what is missing, and copies everything it replaces to a new
+   folder, /var/backups/maia-upgrade-<date>-<time>.
 
-5. It replaces:
+6. It replaces:
 
    - maiad (stopped while that happens, and started again where the host
      scans mail);
    - the scripts;
-   - the web interface's code.
+   - the web interface's code, and a config.php from before 1.05 (see "A
+     web interface from before 1.05").
 
    A Linux install from before maiad moved to /usr/local/sbin/maiad gets it
    there, and its old place, /var/lib/maia/maiad, becomes a link to it.
 
    The configuration files, maiad.conf, maia.conf and config.php, are never
-   changed. Where this version's defaults differ, this version's file goes
-   beside each as <file>.pkgnew, with the host's own database, host name
-   and web address settings already in it, so that the two differ only
-   where the defaults do.
+   changed (but for a config.php from before 1.05, which is converted).
+   Where this version's defaults differ, this version's file goes beside
+   each as <file>.pkgnew, with the host's own database, host name and web
+   address settings already in it, so that the two differ only where the
+   defaults do.
 
    The mail templates, the web interface's themes, maiad's systemd unit or
    FreeBSD rc script, and the SpamAssassin files Maia brings (clamav.cf and
@@ -75,7 +82,7 @@ What it does
 
    The daemon account maiad.conf names, and its home, stay as they are.
 
-6. It starts maiad, if the host scans mail, and checks that it answers,
+7. It starts maiad, if the host scans mail, and checks that it answers,
    runs configtest.pl, which reports anything this version needs that is
    not installed, and sums up: what was replaced and added, which files
    were kept with a .pkgnew beside them, and files of the web interface
@@ -134,22 +141,107 @@ On a Linux install from before 1.05, where its files are is confirmed first
 (see below), and the roles after that.
 
 
+What this version needs
+-----------------------
+
+What this version needs that is missing here is installed first, the way
+the installer for this system installs it, and the upgrade lists it before
+it asks:
+
+- for maiad and the scripts (scan or cron), what this version's
+  configtest.pl reports as required and not installed, or too old, and a
+  Perl module maiadbtool.pl can not load;
+- for the web interface (web), what this version's admin/configtest.php
+  reports as failed, run with PHP's command line on the config.php the web
+  interface will have.
+
+The installers' package lines are kept apart for this: on Linux in
+linux/packages/<installer>.sh (install_scanner_packages,
+install_web_packages), which the installer reads too, and on FreeBSD in
+freebsd/scripts/scanner-packages.sh and web-packages.sh. Run by an
+installer, the upgrade uses that installer's; run by itself, the one for
+the system /etc/os-release names. On Debian and Ubuntu, apt update comes
+first, as in the installer; on Debian 13 the web interface's lines add the
+packages.sury.org repository for PHP's extras, as the installer does.
+Installing can upgrade packages already installed. After PHP modules are
+installed, the web servers that run here, and PHP-FPM, are restarted.
+
+Nothing is installed for a dormant part (see "Roles"): it is only
+replaced. On FreeBSD, the web interface's packages are PHP 8.3's: on a host
+with another PHP version they are not installed, since pkg would replace
+that PHP.
+
+Where this system has no installer, or a package can not be installed,
+what is missing is listed. Then an install from before 1.05 stops, having
+changed nothing, if maiad or the scripts need it; the web interface is left
+as it is; and on a 1.05 host maiad and the scripts are upgraded all the
+same, with configtest.pl listing what is missing at the end.
+
+Without PHP's command line, the upgrade offers to install the web
+interface's packages, which bring it (unattended, it does). Declined, the
+rest is upgraded and the web interface left as it is: run the upgrade again
+once PHP's command line is installed, or leave it so if this host does not
+serve the web interface. The checks use PHP's command line, which may not
+have the same modules as the web server's PHP: the web interface's
+admin/configtest.php page shows what the web server's PHP has.
+
+
 A web interface from before 1.05
 --------------------------------
 
-A web interface whose config.php is from before 1.05, which connects to the
-database with a PEAR DB string ("mysql://user:password@..."), is not
-upgraded: the 1.05 web interface's code connects in another way.
+A web interface whose config.php is from before 1.05 connects to the
+database with a PEAR DB string ("mysqli://user:password@tcp(host)/maia");
+this version connects with PDO. Its config.php is converted by
+upgrade/convert-config.php:
 
-- One in use (web) is left as it is. To have the 1.05 web interface,
-  install it separately, for instance with installers/debian-13-web-only.sh
-  on another host, or move the old folder away and run the installer for
-  this system.
+- $maia_sql_dsn becomes the PDO string ("mysql:host=...;dbname=..."), and
+  the account and password in the old one become $maia_dbuser and
+  $maia_dbuser_pass. Every form PEAR DB read is converted: a host and port
+  (tcp(host:port), or host:port), a socket (unix(...)), PostgreSQL
+  (pgsql://), an account and password encoded as in a URL (%40 for @). No
+  charset is added: the old connection had none, so text reads as before.
+- Every other setting of the old file takes the place of this version's,
+  as it was written there, over several lines if it took several; so does
+  a call such as date_default_timezone_set().
+- What the old file has that this version's template does not is added at
+  the end, under a comment, as it was written. A $smarty_path that points
+  at a Smarty older than 3 (Maia 1.0's), or at none, is added commented out:
+  this version needs Smarty 3 or later.
+- This version's new settings keep their values.
+
+The conversion is made in a temporary folder, and the web interface's
+needs are checked with it and it connects to the database before anything
+of the web interface changes. What can not be converted, or does not
+connect, leaves the web interface as it is.
+
+- One in use (web) is upgraded:
+  - on a Linux install from before 1.05, the old folder moves to the backup
+    folder, and this version is installed at the same place, in a new
+    folder with the old one's owner and mode. Only its dotfiles (.htaccess
+    and the like) come across; the rest stays in the backup folder: the
+    old themes this version does not have are listed, and the other files
+    in web-not-carried.txt there. The themes' compiled folders get the
+    owner and mode the old ones had;
+  - from the FreeBSD package, this version goes where 1.05 has it,
+    /usr/local/www/maia-mailguard, and /usr/local/www/maia becomes a link
+    to it, so that the web server serves it where it served the old one;
+  - on a 1.05 host whose config.php is still the older kind, the folder
+    stays, its config.php is replaced by the converted one, and its code is
+    upgraded as usual.
+  The old config.php is in the backup folder, with the difference
+  (diffs/.../config.php.converted.diff) and what the conversion did
+  (config.php-conversion.txt). Like any config.php, the converted one gets
+  this version's beside it as .pkgnew where its settings differ from this
+  version's defaults.
 - An unused one (web is not a role of the host) is old code, with the
   database password in its config.php, in a folder a web server could
   serve. The upgrade asks whether to leave it where it is, which is what
-  Enter does, or to move it to the backup folder, from which rollback.sh
-  would put it back.
+  Enter does, to move it to the backup folder, from which rollback.sh would
+  put it back, or to upgrade it all the same, as one in use.
+
+A web interface left as it is somewhere else than where 1.05 has it is
+recorded (upgrade-web-left, in /etc/maia or /usr/local/etc/maia-mailguard),
+so that running the upgrade again finds it, and finishes it.
 
 
 From the FreeBSD package
@@ -164,10 +256,11 @@ and what follows, before it asks.
 
 Its roles are found as for 1.05 (see "Roles"), in the package's places.
 When web is one of them, that is, a web server here serves the package's
-web interface (/usr/local/www/maia), the upgrade stops and changes nothing:
-upgrading the 1.0.4 web interface, whose config.php is not 1.05's, is not
-done by the upgrade. A host that has neither scan nor cron is left alone
-too. Either can be corrected, if what was found is not right.
+web interface (/usr/local/www/maia), it is upgraded as "A web interface
+from before 1.05" says; if it can not be, the upgrade stops and changes
+nothing, since removing the package removes the web interface too. A host
+that has none of the roles is left alone. They can be corrected, if what
+was found is not right.
 
 Then, besides what an upgrade of 1.05 does:
 
@@ -194,8 +287,9 @@ Then, besides what an upgrade of 1.05 does:
     /usr/local/etc/maia   -> /usr/local/etc/maia-mailguard
     /usr/local/share/maia -> /usr/local/share/maia-mailguard
 
-- What the package left of its unused web interface is removed (it is in
-  the backup folder).
+- What the package left of its web interface is removed (it is in the
+  backup folder): an unused one goes, and one in use is replaced by this
+  version's, as above.
 
 maiad's place, its rc script's name, the vscan account and /var/maiad stay
 as they are; so does maiad_enable in rc.conf, unless the scan role was
@@ -229,10 +323,10 @@ happens. To see what it finds without changing anything:
 
   sh upgrade/maia-upgrade.sh --find
 
-Then it checks, with this version's configtest.pl, that the Perl modules and
-programs this version requires are installed, and stops having changed
-nothing if one is missing: the upgrade installs no packages, so install
-what it lists, then run it again.
+What this version needs that is missing is installed first (see "What
+this version needs"); where this system has no installer, the upgrade
+lists it and stops, having changed nothing: install it, then run the
+upgrade again.
 
 Besides what an upgrade of 1.05 does, it then:
 
@@ -254,13 +348,12 @@ Besides what an upgrade of 1.05 does, it then:
 The daemon account and its home stay what the configuration says.
 
 Its web interface is from before 1.05: see "A web interface from before
-1.05" above. So is that of a 1.05 host whose config.php is still the older
-kind.
+1.05" above.
 
 Where the host scans mail, the new maiad is started on the configuration
-the old one had. If it does not answer, the upgrade offers to put the old install back at once, with
-rollback.sh (unattended, it does so without asking), which also enables the
-old service again.
+the old one had. If it does not answer, the upgrade offers to put the old
+install back at once, with rollback.sh (unattended, it does so without
+asking), which also enables the old service again.
 
 
 Undoing it
@@ -274,7 +367,9 @@ or the old service of an install from before 1.05:
   sh /var/backups/maia-upgrade-<date>-<time>/rollback.sh
 
 It also puts back a web interface from before 1.05 that the upgrade moved
-to the backup folder, and sets maiad to start at boot or not, as it was.
+to the backup folder or upgraded (the old folder, or the old config.php),
+and sets maiad to start at boot or not, as it was. The packages the upgrade
+installed stay.
 
 It does not touch the database. If the layout was upgraded, the dump in the
 same folder (database.sql or database.pgdump) is the way back.
@@ -311,7 +406,12 @@ interface from before 1.05 is left where it is, unless there is a line
 
   OLD_WEB=move
 
-to move it to the backup folder.
+to move it to the backup folder, or
+
+  OLD_WEB=upgrade
+
+to upgrade it. What this version needs that is missing is installed, and
+PHP's command line with the web interface's packages, if it is missing.
 
 For a Linux install from before 1.05, nothing is guessed: installer.tmpl
 gives each path, and one it does not give is none:
@@ -349,3 +449,7 @@ come with the list made again:
   sh upgrade/make-shipped-checksums.sh
 
 With --check it changes nothing, and fails when the list is not current.
+
+The installers' package lines are in linux/packages/<installer>.sh and
+freebsd/scripts/{scanner,web}-packages.sh, which the installers and the
+upgrade both read: a package an installer needs goes there.

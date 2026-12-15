@@ -34,9 +34,15 @@
 #   6. starts maiad if this host scans mail, checks that it answers, runs
 #      configtest.pl and sums up.
 #
-# Packages are not installed or updated; configtest.pl reports anything this
-# version needs that is missing. The daemon account and its home stay as
-# they are.
+# What this version needs that is missing here (configtest.pl and
+# admin/configtest.php say what) is installed first, the way this system's
+# installer installs it: upgrade/requirements.sh. The daemon account and its
+# home stay as they are.
+#
+# A web interface whose config.php is from before 1.05 is upgraded, with its
+# config.php converted (upgrade/convert-config.php): in its own folder for a
+# 1.05 install, in a new folder at the same place for one laid out before
+# 1.05, and where 1.05 has it for the FreeBSD package's.
 #
 # Maia 1.0.4 from the FreeBSD package (security/maia) is upgraded too, with
 # more to it: the package is saved and removed, the packages it depends on are
@@ -44,17 +50,17 @@
 # places, with links left at the old ones. See upgrade/freebsd-package.sh.
 #
 # So is a Linux install from before 1.05, laid out by hand: each of its paths
-# is confirmed first (or given in installer.tmpl), the Perl modules this
-# version needs are checked, and its files move to the 1.05 places, with
-# links left at the old ones; maiad.service takes over from its service. See
-# upgrade/linux-legacy.sh.
+# is confirmed first (or given in installer.tmpl), and its files move to the
+# 1.05 places, with links left at the old ones; maiad.service takes over from
+# its service. See upgrade/linux-legacy.sh.
 #
 # Unattended (MAIA_INSTALL_UNATTENDED=1): nothing is asked. installer.tmpl
 # has to have a line UPGRADE, a line UPGRADE_DB too when the database
 # layout needs upgrading, and a line UPGRADE_PACKAGE too for the FreeBSD
 # package; without them the upgrade stops having changed nothing. A line
-# ROLES= corrects the roles found, and a line OLD_WEB=move moves an unused
-# web interface from before 1.05 to the backup folder.
+# ROLES= corrects the roles found, and a line OLD_WEB=move or OLD_WEB=upgrade
+# moves an unused web interface from before 1.05 to the backup folder, or
+# upgrades it.
 set -u
 
 OS=$(uname | tr '[:upper:]' '[:lower:]')
@@ -111,11 +117,16 @@ has_scanner=0; has_web=0; has_scripts=0
 if [ -f "$conf_dir/maiad.conf" ] && { [ -e "$maiad_bin" ] || { [ -n "$maiad_old" ] && [ -e "$maiad_old" ]; }; }; then
     has_scanner=1
 fi
-# (a config.php from before 1.05 is left as it is: the web interface's
-# code would not work with it)
+# (web_left: a web interface whose config.php is from before 1.05, here or
+# where an earlier upgrade recorded that it left one)
 web_left=
 if [ -f "$web_dir/config.php" ]; then
     if legacy_web_config "$web_dir/config.php"; then web_left=$web_dir; else has_web=1; fi
+fi
+web_record=$conf_dir/upgrade-web-left
+if [ -z "$web_left" ] && [ -f "$web_record" ]; then
+    _p=$(head -n 1 "$web_record")
+    [ -n "$_p" ] && legacy_web_config "$_p/config.php" && web_left=$_p
 fi
 [ -d "$scripts_dir" ] && [ -f "$conf_dir/maia.conf" ] && has_scripts=1
 
@@ -235,6 +246,19 @@ maiad_set_boot() {
         warn "maiad's start at boot could not be set to $1: another rc.conf file may set maiad_enable"
         return 1
     fi
+}
+# port_free PORT: nothing listens on the port any more, within 60 seconds
+# (a stopped maiad's last processes can hold it while they finish a mail)
+port_free() {
+    perl -MIO::Socket::INET -e '
+        my ($port) = @ARGV;
+        for (1 .. 60) {
+            my $s = IO::Socket::INET->new(LocalAddr => "127.0.0.1", LocalPort => $port,
+                                          Listen => 1, ReuseAddr => 1);
+            if ($s) { close($s); exit 0; }
+            sleep 1;
+        }
+        exit 1;' "$1"
 }
 # maiad_answers PORT: maiad greets on its port within 90 seconds.
 maiad_answers() {
@@ -400,6 +424,15 @@ done <moved.txt
     mkdir -p "\$(dirname "\$f")"
     cp -Pp "files\$f" "\$f"
 done
+# the folders of what was copied whole, with their owner and mode, empty
+# ones too
+[ -f dirs.txt ] && while read -r d; do
+    ( cd "files\$d" && find . -type d ) | sed 's|^\\.||' | while read -r sub; do
+        mkdir -p "\$d\$sub"
+        chown "\$($( [ "$OS" = freebsd ] && echo "stat -f '%u:%g'" || echo "stat -c '%u:%g'") "files\$d\$sub")" "\$d\$sub"
+        chmod "\$($( [ "$OS" = freebsd ] && echo "stat -f '%Lp'" || echo "stat -c '%a'") "files\$d\$sub")" "\$d\$sub"
+    done
+done <dirs.txt
 for p in maia-*.pkg; do
     [ -f "\$p" ] && pkg add -M "\$p"
 done
@@ -514,47 +547,57 @@ if [ "$UNATTENDED" = 1 ] && [ "$from_package" = 1 ] && ! in_tmpl UPGRADE_PACKAGE
 fi
 
 if [ "$from_package" = 1 ]; then
-    if [ "$role_web" = 1 ]; then
-        fail "Its web interface, $pkg_old_web, is in use here: upgrading the 1.0.4 web"
-        fail "interface is not done by this upgrade (its config.php differs from 1.05's)."
-        fail "Nothing was changed. See docs/upgrade.txt."
-        exit 1
-    fi
-    if [ "$role_scan" = 0 ] && [ "$role_cron" = 0 ]; then
-        fail "It is not in use here: maiad is not set to start, and cron does not run its"
-        fail "scripts. Nothing was changed; remove the package with pkg delete maia if it"
-        fail "is not wanted, or give this host its roles (see docs/upgrade.txt)."
+    if [ "$role_scan" = 0 ] && [ "$role_cron" = 0 ] && [ "$role_web" = 0 ]; then
+        fail "It is not in use here: maiad is not set to start, cron does not run its"
+        fail "scripts, and no web server serves its web interface. Nothing was changed;"
+        fail "remove the package with pkg delete maia if it is not wanted, or give this"
+        fail "host its roles (see docs/upgrade.txt)."
         exit 1
     fi
 fi
 
-[ "$from_legacy" = 1 ] && legacy_check_modules
-
-# A web interface from before 1.05: one in use is left as it is (its code
-# would not work with 1.05's); an unused one is left, or moved to the backup
-# folder
+# A web interface whose config.php is from before 1.05: one in use is
+# upgraded, with its config.php converted (upgrade/convert-config.php); an
+# unused one is left where it is, moved to the backup folder, or upgraded all
+# the same
 old_web=
 if [ -n "$web_left" ]; then
     old_web=leave
-    if [ "$role_web" = 0 ]; then
+    if [ "$role_web" = 1 ]; then
+        old_web=convert
+    else
         echo
-        warn "The web interface in $web_left is from before 1.05, and no web server here serves it."
+        warn "The web interface in $web_left has a config.php from before 1.05, and no web server here serves it."
         echo "It is old code, with the database password in its config.php, in a folder a"
-        echo "web server could serve. It can be left where it is, or moved to the backup"
-        echo "folder, where rollback.sh would put it back from."
+        echo "web server could serve. It can be left where it is, moved to the backup"
+        echo "folder (rollback.sh would put it back), or upgraded to this version all the"
+        echo "same, with its config.php converted."
         if [ "$UNATTENDED" = 1 ]; then
             in_tmpl OLD_WEB=move && old_web=move
+            in_tmpl OLD_WEB=upgrade && old_web=convert
         else
-            ask "Leave it where it is (Enter), or move it to the backup folder (m)?"
+            ask "Leave it where it is (Enter), move it to the backup folder (m), or upgrade it (u)?"
             read -r answer || answer=
-            case "$answer" in [mM]*) old_web=move ;; esac
+            case "$answer" in [mM]*) old_web=move ;; [uU]*) old_web=convert ;; esac
         fi
     fi
 fi
 
+# What is converted, and where it goes: a Linux install from before 1.05
+# gets this version's web interface at the same place, in a new folder, and
+# the package's goes where 1.05 has it, with a link left at its old place.
+# A 1.05 one whose config.php is the older kind keeps its folder.
+conv_from=; conv_to=; conv_fresh=0
+if [ "$old_web" = convert ]; then
+    conv_from=$web_left; conv_to=$web_left
+    [ "$from_legacy" = 1 ] && conv_fresh=1
+elif [ "$from_package" = 1 ] && [ "$role_web" = 1 ]; then
+    conv_from=$pkg_old_web; conv_to=$web_dir; conv_fresh=1
+fi
+
 # ------------------------------------------------- 2. the database's layout
 
-upgrade_db=0; dump=0; dump_tool=
+upgrade_db=0; dump=0; dump_tool=; layout_later=0
 # maiadbtool.pl of this version, and the maia.conf it reads; for the package,
 # a copy reading the package's, which is where it is until the upgrade
 db_conf=$conf_dir/maia.conf
@@ -568,7 +611,110 @@ if [ "$from_package" = 1 ] || [ "$from_legacy" = 1 ]; then
     dbtool=$tmp/maiadbtool.pl
     sed "s|$conf_dir/maia.conf|$db_conf|g" "$scripts_src/maiadbtool.pl" >"$dbtool"
 fi
-if [ -f "$db_conf" ] && [ -f "$dbtool" ]; then
+# (what this version needs here is found first: maiadbtool.pl may need a
+# Perl module that is missing)
+# what the upgrade says when it stops: the packages it installed stay
+nothing="nothing was changed"
+
+# ---------------------------------------- what this version needs here
+
+# What this version needs that is missing here is installed first, the way
+# this system's installer installs it (upgrade/requirements.sh). Without
+# that installer, it is listed: an install from before 1.05 then stops, and
+# the web interface is left as it is.
+. ./upgrade/requirements.sh
+packages_find
+need_scan=0; need_web=0; need_php=0
+# web_hold: why the web interface is left as it is, if it is
+web_hold=
+: >"$tmp/scan-missing"; : >"$tmp/web-missing"
+
+# (a dormant part is only replaced: nothing is installed for it)
+if [ "$from_package" = 0 ] && [ $((has_scanner + has_scripts)) -gt 0 ] && [ $((role_scan + role_cron)) -gt 0 ]; then
+    scan_missing "$db_conf"
+    if [ -s "$tmp/scan-missing" ] && [ "$pk_scan" = 1 ]; then
+        need_scan=1
+    elif [ -s "$tmp/scan-missing" ] && [ "$from_legacy" = 1 ]; then
+        stage "What this version needs"
+        sed 's/^/  /' "$tmp/scan-missing"
+        fail "this version needs what is listed above, and $pk_why_not:"
+        fail "install it first, then run the upgrade again. Nothing was changed."
+        exit 1
+    fi
+fi
+
+# convert_now: the config.php the converted web interface will have, made
+# in the temporary folder ($web_cfg), or why it can not be ($web_hold)
+web_cfg=
+convert_now() {
+    if ! legacy_web_config "$conv_from/config.php"; then
+        # (one that connects as 1.05 does already is kept as it is)
+        cp "$conv_from/config.php" "$tmp/config.php.new"
+        echo "its config.php connects as this version does already: it is kept as it is" >"$tmp/convert.log"
+        web_cfg=$tmp/config.php.new
+    elif php upgrade/convert-config.php "$cfg_tpl/config.php.tmpl" "$conv_from/config.php" \
+            >"$tmp/config.php.new" 2>"$tmp/convert.log"; then
+        web_cfg=$tmp/config.php.new
+    else
+        web_hold="its config.php could not be converted: $(sed 's/^convert-config.php: //' "$tmp/convert.log")"
+    fi
+}
+
+web_check=0
+if [ -n "$conv_from" ]; then
+    web_check=1
+elif [ "$has_web" = 1 ] && [ "$role_web" = 1 ]; then
+    web_check=1; web_cfg=$web_dir/config.php
+fi
+if [ "$web_check" = 1 ]; then
+    if ! php_cli; then
+        if [ "$pk_web" = 1 ]; then
+            echo
+            warn "PHP's command line is not installed here. The upgrade needs it to check what"
+            warn "the web interface needs$( [ -n "$conv_from" ] && echo ', and to convert its config.php')."
+            install_it=1
+            if [ "$UNATTENDED" != 1 ]; then
+                echo "The web interface's packages bring it. If they are not installed now, the web"
+                echo "interface is left as it is: run the upgrade again once PHP's command line is"
+                echo "installed, or leave it so if this host does not serve the web interface."
+                ask "Install the web interface's packages, as installers/$pk_name.sh does? (Y/n)"
+                read -r answer || answer=
+                case "$answer" in [nN]*) install_it=0 ;; esac
+            fi
+            if [ "$install_it" = 1 ]; then
+                need_web=1; need_php=1
+            else
+                web_hold="PHP's command line is not installed"
+            fi
+        else
+            web_hold="PHP's command line is not installed, and $pk_why_not"
+        fi
+    else
+        [ -n "$conv_from" ] && convert_now
+        if [ -z "$web_hold" ]; then
+            web_missing "$web_cfg"
+            if [ -s "$tmp/web-missing" ] && [ "$pk_web" = 1 ]; then
+                need_web=1
+            elif [ -s "$tmp/web-missing" ]; then
+                web_hold="it needs what is missing, and $pk_why_not"
+            fi
+        fi
+    fi
+fi
+if [ -n "$web_hold" ] && [ "$from_package" = 1 ] && [ -n "$conv_from" ]; then
+    fail "Its web interface, $pkg_old_web, is in use here, and can not be upgraded:"
+    fail "$web_hold."
+    [ -s "$tmp/web-missing" ] && sed 's/^/  /' "$tmp/web-missing" >&2
+    fail "Nothing was changed: removing the package would remove the web interface too."
+    exit 1
+fi
+
+# ------------------------------------------- the database's layout, checked
+
+# layout_check [first]: whether the database has this version's layout; if
+# not, what upgrading it takes, and whether to (upgrade_db, dump, dump_tool)
+layout_check() {
+    [ -f "$db_conf" ] && [ -f "$dbtool" ] || return 0
     stage "Checking the database's layout"
     perl "$dbtool" --check-layout >"$tmp/layout" 2>&1
     layout=$?
@@ -577,6 +723,19 @@ if [ -f "$db_conf" ] && [ -f "$dbtool" ]; then
     # takes: perl itself exits 2 when a module cannot be loaded
     if [ "$layout" = 2 ] && ! grep -q 'upgrade-layout would make these changes' "$tmp/layout"; then
         layout=1
+    fi
+    # a module it needs is missing (configtest.pl does not check them all),
+    # and the installer's package lines install it: checked after them
+    if [ "$layout" = 1 ] && [ "$1" = first ] && grep -q "Can't locate" "$tmp/layout" \
+            && { [ "$pk_scan" = 1 ] || [ "$from_package" = 1 ]; }; then
+        warn "maiadbtool.pl needs a Perl module that is missing: the database's layout is"
+        warn "checked once the missing packages are installed, before anything else changes."
+        if [ "$from_package" = 0 ] && [ "$need_scan" = 0 ]; then
+            need_scan=1
+            sed -n "s/^\(Can't locate [^ ]*\).*/maiadbtool.pl: \1/p" "$tmp/layout" | head -n 1 >>"$tmp/scan-missing"
+        fi
+        layout_later=1
+        return 0
     fi
     case "$layout" in
     0)
@@ -589,11 +748,11 @@ if [ -f "$db_conf" ] && [ -f "$dbtool" ]; then
         echo "other hosts first, and upgrade them to this version too."
         if [ "$UNATTENDED" = 1 ]; then
             if ! in_tmpl UPGRADE_DB; then
-                fail "unattended install, and installer.tmpl has no line UPGRADE_DB: nothing was changed"
+                fail "unattended install, and installer.tmpl has no line UPGRADE_DB: $nothing"
                 exit 1
             fi
         elif ! confirm "Upgrade the database's layout as part of this upgrade? (y/N)"; then
-            fail "the database's layout is not upgraded, so neither is anything else: nothing was changed"
+            fail "the database's layout is not upgraded, so neither is anything else: $nothing"
             exit 1
         fi
         upgrade_db=1
@@ -616,20 +775,48 @@ if [ -f "$db_conf" ] && [ -f "$dbtool" ]; then
         ;;
     *)
         if ! grep -q -i 'layout' "$tmp/layout" || grep -q 'FATAL ERROR' "$tmp/layout"; then
-            fail "maiadbtool.pl could not check the database (above): nothing was changed."
+            fail "maiadbtool.pl could not check the database (above): $nothing."
         else
-            fail "The database's layout can not be upgraded to this version's (above): nothing was changed."
+            fail "The database's layout can not be upgraded to this version's (above): $nothing."
         fi
         exit 1
         ;;
     esac
-fi
+    return 0
+}
+
+layout_check first
 
 # --------------------------------------------------- 3. what will be done
 
 stage "What the upgrade does"
 [ "$from_package" = 1 ] && package_announce && echo
 [ "$from_legacy" = 1 ] && legacy_announce && echo
+if [ -s "$tmp/scan-missing" ] || [ -s "$tmp/web-missing" ] || [ "$need_php" = 1 ]; then
+    warn "This version needs what is missing here:"
+    sed 's/^/  /' "$tmp/scan-missing"
+    sed 's/^/  the web interface: /' "$tmp/web-missing"
+    [ "$need_php" = 1 ] && echo "  PHP's command line, for the upgrade to check the web interface with"
+    if [ "$need_scan" = 1 ] || [ "$need_web" = 1 ]; then
+        if [ "$OS" = freebsd ]; then
+            echo "It is installed first, as the FreeBSD installers install it"
+            echo "($( [ "$need_scan" = 1 ] && echo 'freebsd/scripts/scanner-packages.sh')$( [ "$need_scan$need_web" = 11 ] && echo ', ')$( [ "$need_web" = 1 ] && echo 'freebsd/scripts/web-packages.sh'))."
+        else
+            echo "It is installed first, as installers/$pk_name.sh installs it (linux/packages/$pk_name.sh:"
+            echo "$( [ "$need_scan" = 1 ] && echo 'the Perl modules')$( [ "$need_scan$need_web" = 11 ] && echo ' and ')$( [ "$need_web" = 1 ] && echo "the web interface's packages"))."
+            if [ "$need_web" = 1 ] && grep -q add-php-extras "linux/packages/$pk_name.sh"; then
+                echo "On this system that adds the packages.sury.org repository for PHP's extras, as"
+                echo "the installer does."
+            fi
+        fi
+        echo "That can upgrade packages already installed."
+    fi
+    if [ -s "$tmp/scan-missing" ] && [ "$need_scan" = 0 ]; then
+        echo "What maiad and the scripts need is not installed: $pk_why_not."
+        echo "Install it by hand; configtest.pl, at the end, lists it again."
+    fi
+    echo
+fi
 echo "Maia on this host is upgraded to the version in this source tree:"
 if [ "$has_scanner" = 1 ]; then
     if [ "$role_scan" = 1 ]; then
@@ -647,11 +834,38 @@ if [ "$has_scanner" = 1 ]; then
     fi
 fi
 [ "$has_scripts" = 1 ] && echo "  - the scripts in $scripts_dir are replaced$( [ "$role_cron" = 0 ] && echo ' (dormant: cron does not run them)')"
-[ "$has_web" = 1 ] && echo "  - the web interface's code in $web_dir is replaced$( [ "$role_web" = 0 ] && echo ' (dormant)')"
+if [ "$has_web" = 1 ] && [ -n "$web_hold" ]; then
+    echo "  - the web interface in $web_dir is left as it is: $web_hold"
+elif [ "$has_web" = 1 ]; then
+    echo "  - the web interface's code in $web_dir is replaced$( [ "$role_web" = 0 ] && echo ' (dormant)')"
+fi
+if [ -n "$conv_from" ] && [ -z "$web_hold" ]; then
+    if [ "$from_package" = 1 ]; then
+        echo "  - its web interface is upgraded: this version goes in $web_dir, with a"
+        echo "    config.php converted from the package's, and $pkg_old_web becomes a link"
+        echo "    to it. Only dotfiles (.htaccess and the like) come across from the old"
+        echo "    folder; the rest stays in the backup folder."
+    elif [ "$conv_fresh" = 1 ]; then
+        echo "  - the web interface in $conv_from, from before 1.05, is upgraded: the old"
+        echo "    folder moves to the backup folder, and this version is installed in its"
+        echo "    place, with a config.php converted from the old one. Only dotfiles"
+        echo "    (.htaccess and the like) come across; the rest stays in the backup folder."
+    else
+        echo "  - the web interface in $conv_from gets a config.php converted from its own,"
+        echo "    which is from before 1.05, and its code is replaced"
+    fi
+    if [ -n "$web_cfg" ]; then
+        echo "    $(head -n 1 "$tmp/convert.log" | sed 's/^\$maia_sql_dsn: /The database connection: /')"
+    else
+        echo "    Its config.php is converted once PHP's command line is installed."
+    fi
+fi
 if [ "$old_web" = move ]; then
     echo "  - the web interface from before 1.05, $web_left, is moved to the backup folder"
-elif [ -n "$old_web" ]; then
+elif [ "$old_web" = leave ]; then
     echo "  - the web interface from before 1.05, $web_left, is left as it is"
+elif [ -n "$conv_from" ] && [ -n "$web_hold" ]; then
+    echo "  - the web interface from before 1.05, $conv_from, is left as it is: $web_hold"
 fi
 echo "  - configuration files are not changed: where this version's defaults differ,"
 echo "    its version goes beside them as <file>.pkgnew"
@@ -665,12 +879,7 @@ fi
 echo "  - whatever is replaced is copied first to $backup,"
 echo "    where rollback.sh puts it back"
 [ -n "$daemon_user" ] && echo "  - the daemon account $daemon_user and its home stay as they are"
-if [ "$from_package" = 1 ]; then
-    echo "configtest.pl, at the end, reports anything this version needs that is missing."
-else
-    echo "Packages are not installed or updated: configtest.pl, at the end, reports anything"
-    echo "this version needs that is missing."
-fi
+echo "configtest.pl, at the end, reports anything this version needs that is still missing."
 if [ "$UNATTENDED" != 1 ] && ! confirm "Upgrade now? (y/N)"; then
     fail "nothing was changed"
     exit 1
@@ -678,10 +887,72 @@ fi
 
 # ----------------------------------------------------------------- 4. do it
 
-# the packages 1.05 needs, while the old maiad still runs
-if [ "$from_package" = 1 ]; then
-    . "./${OS}/scripts/scanner-packages.sh"
+web_held=
+# What this version needs that is missing, installed while the old maiad
+# still runs (for the package, what maiad and the scripts need always is)
+if [ "$from_package" = 1 ] || [ "$need_scan" = 1 ]; then
+    packages_refresh
     install_scanner_packages
+    nothing="Maia is as it was; the packages installed stay"
+    if [ "$need_scan" = 1 ]; then
+        scan_missing "$db_conf"
+        if [ ! -s "$tmp/scan-missing" ]; then
+            ok "maiad and the scripts have what this version needs"
+        elif [ "$from_legacy" = 1 ]; then
+            sed 's/^/  /' "$tmp/scan-missing"
+            fail "this version still needs what is listed above: $nothing."
+            exit 1
+        else
+            sed 's/^/  /' "$tmp/scan-missing"
+            warn "this version still needs what is listed above; configtest.pl lists it again at the end"
+        fi
+    fi
+fi
+[ "$layout_later" = 1 ] && layout_check
+if [ "$need_web" = 1 ]; then
+    packages_refresh
+    install_web_packages
+    nothing="Maia is as it was; the packages installed stay"
+    web_restart
+fi
+
+# The web interface is checked again with what was installed; one from
+# before 1.05 has its config.php converted, and connects with it, before
+# anything of it changes. What can not be is left as it is.
+if [ "$web_check" = 1 ] && [ -z "$web_hold" ]; then
+    stage "Checking what the web interface needs"
+    if ! php_cli; then
+        web_hold="PHP's command line is still not installed"
+    else
+        [ -n "$conv_from" ] && [ -z "$web_cfg" ] && convert_now
+        if [ -z "$web_hold" ]; then
+            web_missing "$web_cfg"
+            if [ -s "$tmp/web-missing" ]; then
+                sed 's/^/  /' "$tmp/web-missing"
+                web_hold="it still needs what is listed above"
+            fi
+        fi
+        if [ -z "$web_hold" ] && [ -n "$conv_from" ]; then
+            if php upgrade/convert-config.php --check "$web_cfg" 2>"$tmp/check.log"; then
+                ok "$(cat "$tmp/check.log")"
+            else
+                web_hold="its converted config.php does not connect to the database: $(sed 's/^convert-config.php: //' "$tmp/check.log")"
+            fi
+        fi
+        [ -z "$web_hold" ] && ok "PHP's command line finds what the web interface needs"
+    fi
+fi
+if [ -n "$web_hold" ] && [ "$web_check" = 1 ]; then
+    if [ "$from_package" = 1 ] && [ -n "$conv_from" ]; then
+        fail "The package's web interface is in use here, and can not be upgraded: $web_hold."
+        fail "$nothing: removing the package would remove the web interface too."
+        exit 1
+    fi
+    warn "The web interface is left as it is: $web_hold."
+    [ "$has_web" = 1 ] && web_held=$web_dir
+    [ -n "$conv_from" ] && web_held=$conv_from
+    conv_from=
+    has_web=0
 fi
 
 # maiad is stopped while it is replaced. Afterwards it is started if this
@@ -701,6 +972,8 @@ if [ "$has_scanner" = 1 ] && [ "$scan_running" = 1 ]; then
         stage "Stopping maiad"
         maiad_stop || warn "maiad did not stop cleanly"
     fi
+    _port=$(setting "$scan_conf" inet_socket_port)
+    port_free "${_port:-10024}" || warn "port ${_port:-10024} is still in use: maiad's last processes have not ended"
 fi
 
 if [ "$upgrade_db" = 1 ]; then
@@ -779,6 +1052,58 @@ if [ "$from_package" = 1 ] && ! package_remove; then
     exit 1
 fi
 
+# A web interface from before 1.05: its config.php converted, and, for one
+# laid out before 1.05 or the package's, a new folder for this version, with
+# only the dotfiles of the old one (which stays in the backup folder)
+web_path=$web_dir; web_converted=0; compiled_from=
+if [ -n "$conv_from" ]; then
+    make_backup
+    stage "Upgrading the web interface from before 1.05"
+    if [ "$conv_fresh" = 1 ]; then
+        if [ "$from_package" = 1 ]; then
+            # package_remove copied it to the backup folder, and removed it
+            old=$backup/files$conv_from
+        else
+            mkdir -p "$backup/moved$(dirname "$conv_from")"
+            mv "$conv_from" "$backup/moved$conv_from" && echo "$conv_from" >>"$backup/moved.txt"
+            old=$backup/moved$conv_from
+            ok "$conv_from is now $old"
+        fi
+        mkdir "$conv_to" && chown "$(owner_of "$old")" "$conv_to" && chmod "$(mode_of "$old")" "$conv_to"
+        echo "$conv_to" >>"$backup/new.txt"
+        ( cd "$old" && find . -type f -name '.*' ) | sed 's|^\./||' | while read -r f; do
+            put "$old/$f" "$conv_to/$f" && echo "$conv_to/$f" >>"$backup/new.txt"
+        done
+        # the folders the themes are compiled in: as the old ones were
+        compiled_from=$(ls -d "$old"/themes/*/compiled 2>/dev/null | head -n 1)
+        cp "$web_cfg" "$conv_to/config.php" && chown "$(owner_of "$old/config.php")" "$conv_to/config.php" \
+            && chmod "$(mode_of "$old/config.php")" "$conv_to/config.php"
+        echo "$conv_to/config.php" >>"$backup/new.txt"
+        # what of the old folder stays in the backup folder
+        ( cd php && find . -type f ) | sed 's|^\./||' | sort >"$tmp/web"
+        ( cd "$old" && find . -type f ! -name '.*' ! -path './config.php' ! -path '*/compiled/*' ) \
+            | sed 's|^\./||' | sort | comm -23 - "$tmp/web" >"$backup/web-not-carried.txt"
+        for t in "$old"/themes/*/; do
+            [ -d "$t" ] && [ ! -d "php/themes/$(basename "$t")" ] && basename "$t"
+        done >"$tmp/old-themes"
+        old_cfg=$old/config.php
+    else
+        old_cfg=$backup/files$conv_to/config.php
+        keep_copy "$conv_to/config.php"
+        put "$web_cfg" "$conv_to/config.php" && echo "$conv_to/config.php" >>"$backup/replaced.txt"
+    fi
+    mkdir -p "$backup/diffs$conv_to"
+    diff -u "$old_cfg" "$conv_to/config.php" >"$backup/diffs$conv_to/config.php.converted.diff"
+    cp "$tmp/convert.log" "$backup/config.php-conversion.txt"
+    ok "$conv_to/config.php is converted from the one from before 1.05 (in $old_cfg)"
+    sed 's/^/  /' "$tmp/convert.log"
+    if [ "$from_package" = 1 ] && [ ! -e "$pkg_old_web" ]; then
+        ln -s "$conv_to" "$pkg_old_web" && echo "$pkg_old_web" >>"$backup/new.txt"
+        ok "$pkg_old_web is a link to $conv_to"
+    fi
+    web_path=$conv_to; has_web=1; web_converted=1
+fi
+
 if [ "$has_scanner" = 1 ]; then
     stage "Upgrading maiad"
     program "$maiad_src" "$maiad_bin"
@@ -817,26 +1142,44 @@ if [ "$has_web" = 1 ]; then
     ( cd php && find . -type f ) | sed 's|^\./||' | sort >"$tmp/web"
     while read -r f; do
         case "$f" in
-        themes/*) shipped "php/$f" "$web_dir/$f" "php/$f" ;;
-        *)        program "php/$f" "$web_dir/$f" ;;
+        themes/*) shipped "php/$f" "$web_path/$f" "php/$f" ;;
+        *)        program "php/$f" "$web_path/$f" ;;
         esac
     done <"$tmp/web"
     # a theme new in this version gets the folder Smarty compiles it in,
-    # like the others; what the others have compiled is cleared
-    compiled=$(ls -d "$web_dir"/themes/*/compiled 2>/dev/null | head -n 1)
-    for theme in "$web_dir"/themes/*/; do
+    # like the others: in a new folder, like the old folder's, or else as
+    # the installers make them (the daemon account's, the web server's
+    # group, 775); what the others have compiled is cleared
+    compiled=$(ls -d "$web_path"/themes/*/compiled 2>/dev/null | head -n 1)
+    [ -z "$compiled" ] && compiled=$compiled_from
+    c_owner=; c_mode=
+    if [ -n "$compiled" ]; then
+        c_owner=$(owner_of "$compiled"); c_mode=$(mode_of "$compiled")
+    elif [ "$web_converted" = 1 ]; then
+        for g in www-data apache http www; do
+            getent group "$g" >/dev/null 2>&1 && { c_owner=${daemon_user:-root}:$g; c_mode=775; break; }
+        done
+        [ -z "$c_owner" ] && warn "no web server group found: make themes/*/compiled in $web_path writable by the web server"
+    fi
+    for theme in "$web_path"/themes/*/; do
         theme=${theme%/}
-        if [ ! -d "$theme/compiled" ] && [ -n "$compiled" ]; then
-            mkdir "$theme/compiled" && chown "$(owner_of "$compiled")" "$theme/compiled" \
-                && chmod "$(mode_of "$compiled")" "$theme/compiled"
+        if [ ! -d "$theme/compiled" ] && [ -n "$c_owner" ]; then
+            mkdir "$theme/compiled" && chown "$c_owner" "$theme/compiled" && chmod "$c_mode" "$theme/compiled"
             make_backup; echo "$theme/compiled" >>"$backup/new.txt"
         fi
         [ -d "$theme/compiled" ] && find "$theme/compiled" -type f -delete
     done
-    config "$cfg_tpl/config.php.tmpl" "$web_dir/config.php"
+    config "$cfg_tpl/config.php.tmpl" "$web_path/config.php"
     # files of the web interface this version does not have
-    ( cd "$web_dir" && find . -type f -name '*.php' ) | sed 's|^\./||' | sort >"$tmp/web-here"
+    ( cd "$web_path" && find . -type f -name '*.php' ) | sed 's|^\./||' | sort >"$tmp/web-here"
     comm -23 "$tmp/web-here" "$tmp/web" | grep -v -x -e config.php -e '.*\.pkgnew' >"$tmp/web-extra"
+    # the folder HTML Purifier keeps its cache in, as a new install has it
+    cache=$(setting "$web_path/config.php" purifier_cache)
+    if [ "$web_converted" = 1 ] && [ -n "$cache" ] && [ ! -d "$cache" ] && [ -n "$c_owner" ]; then
+        make_dirs "$cache"
+        chown "$c_owner" "$cache" && chmod 775 "$cache"
+        ok "made $cache, for HTML Purifier's cache"
+    fi
 fi
 
 [ "$from_legacy" = 1 ] && legacy_service
@@ -913,9 +1256,43 @@ fi
 
 # -------------------------------------------------------------- 6. sum up
 
+# A web interface from before 1.05 that is left is recorded, so that a later
+# run finds it wherever it is ($conf_dir/upgrade-web-left)
+left_web=$web_held
+[ -n "$web_left" ] && [ "$old_web" = leave ] && left_web=$web_left
+if [ -d "$conf_dir" ]; then
+    if [ -n "$left_web" ] && [ "$left_web" != "$web_dir" ] && [ "$(cat "$web_record" 2>/dev/null)" != "$left_web" ]; then
+        make_backup
+        if [ -f "$web_record" ]; then
+            keep_copy "$web_record"; echo "$web_record" >>"$backup/replaced.txt"
+        else
+            echo "$web_record" >>"$backup/new.txt"
+        fi
+        echo "$left_web" >"$web_record"
+    elif { [ -z "$left_web" ] || [ "$left_web" = "$web_dir" ]; } && [ -f "$web_record" ]; then
+        make_backup
+        keep_copy "$web_record"; echo "$web_record" >>"$backup/replaced.txt"
+        rm -f "$web_record"
+    fi
+fi
+
+# say_web_left: a web interface left as it is, and how it is finished later
+say_web_left() {
+    if [ -n "$web_held" ]; then
+        warn "The web interface in $web_held was left as it is: $web_hold."
+        echo "Run the upgrade again once that is solved, and it upgrades the web interface"
+        echo "too. If this host does not serve the web interface, it can stay as it is."
+    elif [ -n "$left_web" ]; then
+        warn "The web interface in $left_web is from before 1.05, and was left as it is."
+        echo "Run the upgrade again to upgrade it (it asks), or move it away."
+    fi
+    return 0
+}
+
 stage "The upgrade is done"
 if [ "$backup_made" = 0 ]; then
     ok "nothing needed changing: this host already has this version"
+    say_web_left
     if [ -s "$tmp/pending" ]; then
         echo
         warn "These are still waiting for their .pkgnew to be merged in:"
@@ -936,10 +1313,26 @@ if [ "$from_legacy" = 1 ]; then
 fi
 if [ "$old_web" = move ]; then
     echo "The web interface from before 1.05 is in $backup/moved$web_left now."
-elif [ -n "$web_left" ]; then
-    warn "The web interface in $web_left is from before 1.05, and was left as it is."
-    echo "To have the 1.05 web interface, install it separately (docs/upgrade.txt)."
 fi
+if [ "$web_converted" = 1 ]; then
+    echo "The web interface in $web_path is this version's now, with a config.php"
+    echo "converted from the one from before 1.05: $backup/config.php-conversion.txt"
+    echo "says what came across, and $backup/diffs$web_path/config.php.converted.diff"
+    echo "shows the difference."
+    if [ "$conv_fresh" = 1 ]; then
+        echo "The old folder is in $old: only its dotfiles came across."
+        if [ -s "$tmp/old-themes" ]; then
+            warn "Its themes that this version does not have stay there: $(tr '\n' ' ' <"$tmp/old-themes")"
+        fi
+        if [ -s "$backup/web-not-carried.txt" ]; then
+            echo "So do $(wc -l <"$backup/web-not-carried.txt" | tr -d ' ') other files of it that this version does not have:"
+            echo "$backup/web-not-carried.txt lists them."
+        fi
+    fi
+    echo "What the web interface needs was checked with PHP's command line. The web"
+    echo "server's PHP may differ: its admin/configtest.php page shows what that PHP has."
+fi
+say_web_left
 [ "$enable_change" = enable ] && echo "maiad is set to start at boot now."
 [ "$enable_change" = disable ] && echo "maiad is no longer set to start at boot."
 if [ "$from_package" = 1 ]; then
@@ -957,7 +1350,7 @@ if [ -s "$backup/kept.txt" ]; then
 fi
 if [ -s "$tmp/web-extra" ] 2>/dev/null; then
     echo
-    warn "These files in $web_dir are not part of this version; they were left there:"
+    warn "These files in $web_path are not part of this version; they were left there:"
     sed 's/^/  /' "$tmp/web-extra"
 fi
 [ -f "$backup/database.sql" ] || [ -f "$backup/database.pgdump" ] && echo "The database dump: $(ls "$backup"/database.*)"

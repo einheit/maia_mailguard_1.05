@@ -13,6 +13,10 @@ if [ ! -f "${OS}/scripts/installer-lib.sh" ]; then
 fi
 . "./${OS}/scripts/installer-lib.sh"
 
+# The packages it installs: linux/packages/arch.sh, which the upgrade
+# reads too (see docs/upgrade.txt)
+. "./${OS}/packages/arch.sh"
+
 stage "Maia Mailguard: the installer for Arch Linux"
 
 # Maia installed here already: upgraded instead (see docs/upgrade.txt)
@@ -68,46 +72,7 @@ pacman -S --noconfirm git perl postfix make gcc patch curl wget file vi less
 process-changes.sh
 
 #
-stage "Installing packages"
-
-pacman -S --noconfirm perl-archive-zip \
-perl-berkeleydb \
-perl-convert-tnef \
-perl-convert-uulib \
-perl-crypt-openssl-rsa \
-perl-data-uuid \
-perl-dbi \
-perl-dbd-mariadb \
-perl-dbd-mysql \
-perl-dbd-pg \
-perl-digest-sha1 \
-perl-mail-dkim \
-perl-net-cidr-lite \
-perl-net-server \
-perl-text-csv \
-perl-unix-syslog \
-perl-net-dns \
-perl-template-toolkit \
-spamassassin \
-cpanminus
-
-# are these  equivalent to Debian's libnet-ldap-perl?
-# perl-ldap
-# perl-net-ldap-server
-
-stage "Installing Perl modules from CPAN"
-#
-# non-interactive cpan installs
-#
-
-cpanm LWP
-cpanm forks
-cpanm IP::Country::Fast
-cpanm Net::LDAP::LDIF
-cpanm Crypt::Blowfish
-cpanm Crypt/CBC.pm 
-cpanm Razor2::Client::Agent
-cpanm Encode::Detect
+install_scanner_packages
 
 
 stage "Installing ClamAV"
@@ -251,45 +216,7 @@ cp files/*.cf /etc/mail/spamassassin/
 # maiad does not use spamd, it replaces spamd
 systemctl disable --now spamassassin
 
-stage "Installing the PHP modules"
-
-# add extras 
-pacman -S --noconfirm base-devel
-pacman -S --noconfirm php php-fpm php-gd
-pacman -S --noconfirm  php-pgsql
-
-arch-pear-install.sh
-
-# Smarty 3 is only in the AUR, which needed yay and a session as another
-# user. The copy in files/ is used instead, as on the EL 10 systems; it is
-# where arch-fix-smarty-path.sh points config.php.
-tar -C /tmp -xzf files/smarty-3.1.34.tar.gz
-mkdir -p /usr/share/php
-rm -rf /usr/share/php/Smarty
-mv /tmp/smarty-3.1.34/libs /usr/share/php/Smarty
-rm -rf /tmp/smarty-3.1.34
-
-pacman -S --noconfirm libmcrypt
-pecl install mcrypt </dev/null
-
-stage "Installing the PEAR modules"
-
-pear channel-update pear.php.net
-
-pear install Mail_mimeDecode
-pear install Pager
-pear install Net_Socket
-pear install Net_SMTP
-pear install Auth_SASL
-pear install Log-1.13.3
-pear install Net_POP3
-pear install Net_IMAP
-pear list
-
-# install html purifier separately -
-tar -C /var -xvf files/htmlpurifier-4.18.0.tar.gz
-ln -s /var/htmlpurifier-4.18.0 /var/htmlpurifier
-chown -R root:root /var/htmlpurifier*
+install_web_packages
 
 stage "Preparing the web interface's folders"
 
@@ -315,10 +242,6 @@ stage "Restarting the web server"
 killall httpd
 systemctl enable --now httpd
 systemctl enable --now php-fpm
-
-# fix up Mail_mimeDecode
-stage "Fixing up Mail_mimeDecode"
-fixup-Mail_mimeDecode.sh /usr/lib/php/pear/Mail
 
 # set smarty path in config.php
 arch-fix-smarty-path.sh

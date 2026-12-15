@@ -53,7 +53,7 @@ package_announce() {
     echo "      $pkg_old_share -> /usr/local/share/maia-mailguard"
     echo "    The configuration files keep what they say. The .bak and .dist files"
     echo "    go to the backup folder."
-    if [ -d "$pkg_old_web" ]; then
+    if [ -d "$pkg_old_web" ] && [ "$role_web" = 0 ]; then
         echo "  - Its web interface, $pkg_old_web, is not used on this host: it goes with"
         echo "    the package (anything left there is kept in the backup folder)."
     fi
@@ -81,6 +81,7 @@ package_remove() {
         if [ -d "$d" ] && [ ! -L "$d" ]; then
             mkdir -p "$backup/files$(dirname "$d")"
             cp -Rp "$d" "$backup/files$d"
+            echo "$d" >>"$backup/dirs.txt"
         fi
     done
     # what it depends on stays: each one installed only for the package is

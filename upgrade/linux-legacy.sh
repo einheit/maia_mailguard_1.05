@@ -27,9 +27,9 @@
 # left at each old place. maiad.service takes over from the old service.
 # The daemon account and its home stay what the configuration says.
 #
-# A web interface from before 1.05 is not upgraded: its config.php connects
-# to the database in a way the 1.05 web interface no longer does. One in use
-# is left as it is; an unused one is left, or moved to the backup folder.
+# A web interface from before 1.05 gets a new folder at the same place, with
+# this version's code and a config.php converted from its own (its old one
+# connects to the database in a way 1.05 no longer does); see maia-upgrade.sh.
 
 # the paths: lg_maiad lg_maiad_conf lg_maia_conf lg_scripts lg_templates
 # lg_service lg_web, each empty for none
@@ -39,7 +39,7 @@ maia_conf|the scripts' configuration (maia.conf)
 scripts|the scripts' folder
 templates|the mail templates' folder
 service|the service that starts the daemon (systemd unit)
-web|the web interface's folder (not upgraded)"
+web|the web interface's folder"
 
 # Maia's daemon: a program that says so
 is_maia_program() { [ -f "$1" ] && grep -q -i -m 1 'maia' "$1" 2>/dev/null; }
@@ -174,26 +174,6 @@ legacy_confirm() {
     return 0
 }
 
-# legacy_check_modules: the Perl modules this version needs, checked with its
-# configtest.pl before anything changes
-legacy_check_modules() {
-    stage "Checking the Perl modules this version needs"
-    conf=$lg_maia_conf
-    if [ -z "$conf" ]; then
-        echo '1;' >"$tmp/maia.conf"
-        conf=$tmp/maia.conf
-    fi
-    sed "s|/etc/maia/maia.conf|$conf|g" "$scripts_src/configtest.pl" >"$tmp/configtest.pl"
-    perl "$tmp/configtest.pl" >"$tmp/configtest-before" 2>&1
-    if grep -e 'NOT INSTALLED (required' -e 'UPGRADE REQUIRED' "$tmp/configtest-before" >"$tmp/missing"; then
-        sed 's/^/  /' "$tmp/missing"
-        fail "this version needs what is listed above. Install it first (the installer for"
-        fail "this system names the packages), then run the upgrade again: nothing was changed."
-        exit 1
-    fi
-    ok "everything this version requires is installed"
-}
-
 # legacy_daemon_settings: what maiad.conf says of the account and pid file
 legacy_daemon_settings() {
     lg_user=$(setting "$lg_maiad_conf" daemon_user)
@@ -245,6 +225,7 @@ legacy_move() {
         [ -n "$p" ] || continue
         mkdir -p "$backup/files$(dirname "$p")"
         cp -Rp "$p" "$backup/files$p"
+        [ -d "$p" ] && echo "$p" >>"$backup/dirs.txt"
     done
     # each moves; the old place becomes a link
     move_to() {

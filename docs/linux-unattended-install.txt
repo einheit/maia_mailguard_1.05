@@ -71,7 +71,8 @@ has a line UPGRADE (and UPGRADE_DB, when the database's layout needs
 upgrading too, and the LEGACY_ paths for an install from before 1.05);
 otherwise it stops having changed nothing. It uses the roles it finds (scan,
 web, cron, mx), unless a line ROLES= gives them, and leaves an unused web
-interface from before 1.05 where it is, unless there is a line OLD_WEB=move.
+interface from before 1.05 where it is, unless there is a line OLD_WEB=move or
+OLD_WEB=upgrade. What this version needs that is missing is installed.
 
 The same mode exists for FreeBSD: see freebsd-unattended-install.txt.
 

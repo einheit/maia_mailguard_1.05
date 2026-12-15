@@ -79,10 +79,11 @@ needs_attention() {
 
 # upgrade_if_installed: when Maia is installed on this host already, it is
 # upgraded instead of installed over (upgrade/maia-upgrade.sh, see
-# docs/upgrade.txt), and the installer ends there.
+# docs/upgrade.txt), and the installer ends there. The upgrade installs what
+# is missing with this installer's package lines (MAIA_INSTALLER).
 upgrade_if_installed() {
   if sh ./upgrade/maia-upgrade.sh --installed; then
-    sh ./upgrade/maia-upgrade.sh
+    MAIA_INSTALLER=$(basename "$0" .sh) sh ./upgrade/maia-upgrade.sh
     exit $?
   fi
 }

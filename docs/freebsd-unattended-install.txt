@@ -64,7 +64,8 @@ upgrading too, and UPGRADE_PACKAGE to upgrade Maia 1.0.4 from the FreeBSD
 package, which removes the package); otherwise it stops having changed
 nothing. It uses the roles it finds (scan, web, cron, mx), unless a line
 ROLES= gives them, and leaves an unused web interface from before 1.05
-where it is, unless there is a line OLD_WEB=move.
+where it is, unless there is a line OLD_WEB=move or
+OLD_WEB=upgrade. What this version needs that is missing is installed.
 
 Colours
 -------
