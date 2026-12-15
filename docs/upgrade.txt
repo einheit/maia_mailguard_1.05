@@ -276,7 +276,8 @@ going to run, with pkg's dry run (pkg install -n):
   lists it: a locked package that the package line asks for by name, or
   that pkg would have to change, makes pkg install refuse the whole line.
   The upgrade offers to unlock it for the install and lock it again right
-  after, at the version it has then; or it stops, having changed nothing. Unattended, a line UPGRADE_UNLOCK in installer.tmpl allows the
+  after, at the version it has then; or it stops, having changed nothing.
+  Unattended, a line UPGRADE_UNLOCK in installer.tmpl allows the
   unlocking; without it the upgrade stops. rollback.sh locks such packages
   again too, should the upgrade stop half way; it does not take them back
   to their earlier versions.

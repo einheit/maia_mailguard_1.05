@@ -1,7 +1,7 @@
 #!/bin/sh
 #
 # NetBSD installer: Maia Mailguard on NetBSD 10 or 11, the releases NetBSD
-# supports. See docs/netbsd-install.txt.
+# supports. See docs/README-netbsd.txt.
 #
 # Run as root from the top of the source tree (./install runs it):
 #

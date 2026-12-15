@@ -1,7 +1,7 @@
 #!/bin/sh
 #
 # OpenBSD installer: Maia Mailguard on OpenBSD 7.9 or 8.0, the releases
-# OpenBSD supports. See docs/openbsd-install.txt.
+# OpenBSD supports. See docs/README-openbsd.txt.
 #
 # Run as root from the top of the source tree (./install runs it):
 #

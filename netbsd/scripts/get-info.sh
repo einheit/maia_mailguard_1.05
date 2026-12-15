@@ -12,14 +12,14 @@
 #   RELAY                 a relay host for outgoing mail, if one is needed
 #
 # Unattended (MAIA_INSTALL_UNATTENDED=1), nothing is asked: installer.tmpl
-# has to be there with them (docs/netbsd-install.txt).
+# has to be there with them (docs/README-netbsd.txt).
 
 . "$(dirname "$0")/installer-lib.sh"
 
 if [ "$UNATTENDED" = "1" ]; then
   if [ ! -s installer.tmpl ]; then
     fail "MAIA_INSTALL_UNATTENDED=1 needs the parameters in installer.tmpl,"
-    fail "in the directory the installer is run from; see docs/netbsd-install.txt"
+    fail "in the directory the installer is run from; see docs/README-netbsd.txt"
     exit 1
   fi
   for param in HOST FQDN DOMAIN DBSERVER DBUSER DBNAME MAIAPASS WEBSRV; do

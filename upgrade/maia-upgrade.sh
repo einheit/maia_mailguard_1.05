@@ -99,7 +99,7 @@ freebsd)
     ;;
 openbsd)
     # the Linux layout, and the Linux copies of maiad and the scripts
-    # (installers/openbsd.sh, docs/openbsd-install.txt)
+    # (installers/openbsd.sh, docs/README-openbsd.txt)
     conf_dir=/etc/maia
     scripts_dir=/var/lib/maia/scripts
     templates_dir=/var/lib/maia/templates
@@ -113,7 +113,7 @@ openbsd)
     ;;
 netbsd)
     # the Linux layout, and the Linux copies of maiad and the scripts,
-    # pointed at pkgsrc's Perl (installers/netbsd.sh, docs/netbsd-install.txt)
+    # pointed at pkgsrc's Perl (installers/netbsd.sh, docs/README-netbsd.txt)
     conf_dir=/etc/maia
     scripts_dir=/var/lib/maia/scripts
     templates_dir=/var/lib/maia/templates
