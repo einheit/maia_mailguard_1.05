@@ -33,10 +33,15 @@
 # version needs that is missing. The daemon account and its home stay as
 # they are.
 #
+# Maia 1.0.4 from the FreeBSD package (security/maia) is upgraded too, with
+# more to it: the package is saved and removed, the packages it depends on are
+# kept, the packages 1.05 needs are installed, and its files move to the 1.05
+# places, with links left at the old ones. See upgrade/freebsd-package.sh.
+#
 # Unattended (MAIA_INSTALL_UNATTENDED=1): nothing is asked. installer.tmpl
-# has to have a line UPGRADE, and a line UPGRADE_DB too when the database
-# layout needs upgrading; without them the upgrade stops having changed
-# nothing.
+# has to have a line UPGRADE, a line UPGRADE_DB too when the database
+# layout needs upgrading, and a line UPGRADE_PACKAGE too for the FreeBSD
+# package; without them the upgrade stops having changed nothing.
 set -u
 
 OS=$(uname | tr '[:upper:]' '[:lower:]')
@@ -90,17 +95,21 @@ fi
 [ -d "$scripts_dir" ] && [ -f "$conf_dir/maia.conf" ] && has_scripts=1
 
 # Maia 1.0.4 from the FreeBSD package (security/maia) keeps its files
-# elsewhere; upgrading it is not done here yet.
-old_package=0
+# elsewhere: upgrade/freebsd-package.sh. old_layout: its configuration
+# folder is there (not the link an upgrade leaves).
+old_package=0; old_layout=0
 if [ "$OS" = freebsd ]; then
     # (pkg -N: without asking to install pkg itself on a system that lacks it)
-    if [ -f /usr/local/etc/maia/maiad.conf ] || { pkg -N >/dev/null 2>&1 && pkg info -e maia; }; then
+    if pkg -N >/dev/null 2>&1 && pkg info -e maia; then
         old_package=1
+    fi
+    if [ -f /usr/local/etc/maia/maiad.conf ] && [ ! -L /usr/local/etc/maia ]; then
+        old_layout=1
     fi
 fi
 
 installed=0
-[ $((has_scanner + has_web + has_scripts + old_package)) -gt 0 ] && installed=1
+[ $((has_scanner + has_web + has_scripts + old_package + old_layout)) -gt 0 ] && installed=1
 
 if [ "${1:-}" = --installed ]; then
     [ "$installed" = 1 ]
@@ -264,30 +273,87 @@ config() {
     cmp -s "$tmp/config" "$2" || pkgnew "$tmp/config" "$2"
 }
 
+# write_rollback: the backup folder's rollback.sh, which removes what the
+# upgrade added, puts back what it replaced, and the maia package if it was
+# removed, and restarts maiad.
+write_rollback() {
+    cat >"$backup/rollback.sh" <<ROLLBACK
+#!/bin/sh
+# Puts back what maia-upgrade.sh replaced on $(date '+%Y-%m-%d %H:%M'), and
+# removes what it added. Run as root. The database is not touched: to undo a
+# layout upgrade, restore the dump in this folder, if one was made.
+cd "\$(dirname "\$0")" || exit 1
+$( [ "$OS" = freebsd ] && echo 'service maiad onestop 2>/dev/null' || echo 'systemctl stop maiad 2>/dev/null' )
+while read -r f; do
+    if [ -d "\$f" ] && [ ! -L "\$f" ]; then rm -rf "\$f"; else rm -f "\$f"; fi
+done <new.txt
+( cd files && find . -type f -o -type l ) | sed 's|^\\./|/|' | while read -r f; do
+    rm -f "\$f"
+    mkdir -p "\$(dirname "\$f")"
+    cp -Pp "files\$f" "\$f"
+done
+for p in maia-*.pkg; do
+    [ -f "\$p" ] && pkg add -M "\$p"
+done
+$( [ "$OS" = linux ] && [ "$has_scanner" = 1 ] && echo 'systemctl daemon-reload' )
+$( [ "$was_running" = 1 ] && { [ "$OS" = freebsd ] && echo 'service maiad onestart' || echo 'systemctl start maiad'; } )
+echo "put back what the upgrade replaced"
+ROLLBACK
+    chmod 700 "$backup/rollback.sh"
+}
+
 tmp=$(mktemp -d) || exit 1
 trap 'rm -rf "$tmp"' EXIT
 
 # ------------------------------------------------------------ 1. what is here
 
 stage "Maia Mailguard is installed on this host already"
-if [ "$old_package" = 1 ]; then
-    fail "This is Maia 1.0.4, from the FreeBSD package (security/maia)."
-    fail "This version of the upgrade does not upgrade it yet: nothing was changed."
-    exit 1
-fi
 if [ "$(id -u)" != 0 ]; then
     fail "the upgrade has to run as root"
     exit 1
 fi
 
+# Maia 1.0.4 from the FreeBSD package
+from_package=0
+if [ "$old_package" = 1 ]; then
+    if [ $((has_scanner + has_web + has_scripts)) -gt 0 ]; then
+        fail "This host has both the maia package and Maia 1.05 ($conf_dir, $web_dir)."
+        fail "Remove the one not in use by hand first: nothing was changed."
+        exit 1
+    fi
+    . ./upgrade/freebsd-package.sh
+    from_package=1
+    package_find
+    echo "This is $(pkg query '%n-%v (%o)' maia), from the FreeBSD package."
+    if [ "$has_web" = 1 ]; then
+        fail "Its web interface, $pkg_old_web, is in use here:"
+        printf '%s\n' "$pkg_web_users" | sed 's/^/  /' >&2
+        fail "upgrading the 1.0.4 web interface is not done by this upgrade (its config.php"
+        fail "differs from 1.05's): nothing was changed. See docs/upgrade.txt."
+        exit 1
+    fi
+    if [ "$has_scripts" = 0 ]; then
+        fail "It is not in use here: maiad is not set to start, and cron does not run its"
+        fail "scripts. Nothing was changed; remove the package with pkg delete maia if it"
+        fail "is not wanted."
+        exit 1
+    fi
+elif [ "$old_layout" = 1 ]; then
+    fail "/usr/local/etc/maia has Maia 1.0.4's configuration, but the maia package is not"
+    fail "installed: this upgrade only upgrades 1.0.4 from the package. Nothing was changed."
+    exit 1
+fi
+
 daemon_user=
-if [ "$has_scanner" = 1 ]; then
+if [ "$from_package" = 1 ]; then
+    daemon_user=$(setting "$pkg_old_conf/maiad.conf" daemon_user)
+elif [ "$has_scanner" = 1 ]; then
     daemon_user=$(setting "$conf_dir/maiad.conf" daemon_user)
 fi
 if [ -z "$daemon_user" ] && [ "$has_scripts" = 1 ]; then
     daemon_user=$(user_of "$scripts_dir")
 fi
-if [ "$has_scripts" = 1 ]; then
+if [ "$has_scripts" = 1 ] && [ "$from_package" = 0 ]; then
     if { [ -n "$daemon_user" ] && crontab -l -u "$daemon_user" 2>/dev/null; cat /etc/crontab /etc/cron.d/* 2>/dev/null; } \
             | grep -v '^[[:space:]]*#' | grep -q "$scripts_dir"; then
         has_cron=1
@@ -295,8 +361,13 @@ if [ "$has_scripts" = 1 ]; then
 fi
 
 echo "It has:"
-[ "$has_scanner" = 1 ] && echo "  - the scanner, maiad ($conf_dir/maiad.conf), running as $daemon_user"
-[ "$has_scripts" = 1 ] && echo "  - the scripts ($scripts_dir)$( [ "$has_cron" = 1 ] && echo ', which cron runs')"
+if [ "$from_package" = 1 ]; then
+    [ "$has_scanner" = 1 ] && echo "  - the scanner, maiad ($pkg_old_conf/maiad.conf), running as $daemon_user"
+    echo "  - the scripts ($pkg_old_share/scripts)$( [ "$has_cron" = 1 ] && echo ', which cron runs')"
+else
+    [ "$has_scanner" = 1 ] && echo "  - the scanner, maiad ($conf_dir/maiad.conf), running as $daemon_user"
+    [ "$has_scripts" = 1 ] && echo "  - the scripts ($scripts_dir)$( [ "$has_cron" = 1 ] && echo ', which cron runs')"
+fi
 [ "$has_web" = 1 ] && echo "  - the web interface ($web_dir)"
 echo "Only what it has is upgraded."
 
@@ -305,13 +376,28 @@ if [ "$UNATTENDED" = 1 ] && ! in_tmpl UPGRADE; then
     fail "add a line UPGRADE to installer.tmpl to upgrade this install (see docs/upgrade.txt)"
     exit 1
 fi
+if [ "$UNATTENDED" = 1 ] && [ "$from_package" = 1 ] && ! in_tmpl UPGRADE_PACKAGE; then
+    fail "unattended install, and installer.tmpl has no line UPGRADE_PACKAGE: nothing was changed"
+    fail "upgrading Maia from the FreeBSD package removes the package: add a line"
+    fail "UPGRADE_PACKAGE to installer.tmpl for that (see docs/upgrade.txt)"
+    exit 1
+fi
 
 # ------------------------------------------------- 2. the database's layout
 
 upgrade_db=0; dump=0; dump_tool=
-if [ -f "$conf_dir/maia.conf" ] && [ -f "$scripts_src/maiadbtool.pl" ]; then
+# maiadbtool.pl of this version, and the maia.conf it reads; for the package,
+# a copy reading the package's, which is where it is until the upgrade
+db_conf=$conf_dir/maia.conf
+dbtool=$scripts_src/maiadbtool.pl
+if [ "$from_package" = 1 ]; then
+    db_conf=$pkg_old_conf/maia.conf
+    dbtool=$tmp/maiadbtool.pl
+    sed "s|$conf_dir/maia.conf|$db_conf|g" "$scripts_src/maiadbtool.pl" >"$dbtool"
+fi
+if [ -f "$db_conf" ] && [ -f "$dbtool" ]; then
     stage "Checking the database's layout"
-    perl "$scripts_src/maiadbtool.pl" --check-layout >"$tmp/layout" 2>&1
+    perl "$dbtool" --check-layout >"$tmp/layout" 2>&1
     layout=$?
     sed 's/^/  /' "$tmp/layout"
     # 2 is the answer "can be upgraded" only with the report of what that
@@ -339,7 +425,7 @@ if [ -f "$conf_dir/maia.conf" ] && [ -f "$scripts_src/maiadbtool.pl" ]; then
         fi
         upgrade_db=1
         # a dump first, if this host has the program for it
-        driver=$(perl -e 'our $dsn; do $ARGV[0]; print $dsn =~ /^dbi:(\w+):/i ? lc($1) : ""' "$conf_dir/maia.conf")
+        driver=$(perl -e 'our $dsn; do $ARGV[0]; print $dsn =~ /^dbi:(\w+):/i ? lc($1) : ""' "$db_conf")
         case "$driver" in
         mysql|mariadb) for t in mariadb-dump mysqldump; do command -v "$t" >/dev/null 2>&1 && { dump_tool=$t; break; }; done ;;
         pg) command -v pg_dump >/dev/null 2>&1 && dump_tool=pg_dump ;;
@@ -369,6 +455,7 @@ fi
 # --------------------------------------------------- 3. what will be done
 
 stage "What the upgrade does"
+[ "$from_package" = 1 ] && package_announce && echo
 echo "Maia on this host is upgraded to the version in this source tree:"
 [ "$has_scanner" = 1 ] && echo "  - maiad is replaced (and restarted, if it is running)"
 [ "$has_scripts" = 1 ] && echo "  - the scripts in $scripts_dir are replaced"
@@ -385,14 +472,24 @@ fi
 echo "  - whatever is replaced is copied first to $backup,"
 echo "    where rollback.sh puts it back"
 [ -n "$daemon_user" ] && echo "  - the daemon account $daemon_user and its home stay as they are"
-echo "Packages are not installed or updated: configtest.pl, at the end, reports anything"
-echo "this version needs that is missing."
+if [ "$from_package" = 1 ]; then
+    echo "configtest.pl, at the end, reports anything this version needs that is missing."
+else
+    echo "Packages are not installed or updated: configtest.pl, at the end, reports anything"
+    echo "this version needs that is missing."
+fi
 if [ "$UNATTENDED" != 1 ] && ! confirm "Upgrade now? (y/N)"; then
     fail "nothing was changed"
     exit 1
 fi
 
 # ----------------------------------------------------------------- 4. do it
+
+# the packages 1.05 needs, while the old maiad still runs
+if [ "$from_package" = 1 ]; then
+    . "./${OS}/scripts/scanner-packages.sh"
+    install_scanner_packages
+fi
 
 # maiad is started again afterwards if it was running, or is set to start
 # at boot
@@ -426,7 +523,7 @@ if [ "$upgrade_db" = 1 ]; then
                  ["user", $username], ["pass", $password]) {
                 (my $v = $_->[1] // "") =~ s/\x27/\x27\\\x27\x27/g;
                 print "db_$_->[0]=\x27$v\x27\n";
-            }' "$conf_dir/maia.conf" >"$tmp/db"
+            }' "$db_conf" >"$tmp/db"
         . "$tmp/db"
         case "$dump_tool" in
         pg_dump)
@@ -448,13 +545,24 @@ if [ "$upgrade_db" = 1 ]; then
         ok "dumped the database to $(ls "$backup"/database.*)"
     fi
     stage "Upgrading the database's layout"
-    if perl "$scripts_src/maiadbtool.pl" --upgrade-layout; then
+    if perl "$dbtool" --upgrade-layout; then
         ok "the database has the current layout"
     else
         fail "the layout upgrade stopped: see above. maiad, the scripts and the web interface were not changed."
         [ "$was_running" = 1 ] && maiad_start
         exit 1
     fi
+fi
+
+if [ "$from_package" = 1 ] && ! package_remove; then
+    if pkg info -e maia; then
+        fail "the package is still installed, and Maia is as it was"
+        [ "$was_running" = 1 ] && maiad_start
+    else
+        fail "the upgrade stopped half way: sh $backup/rollback.sh puts $pkg_label back"
+        write_rollback
+    fi
+    exit 1
 fi
 
 if [ "$has_scanner" = 1 ]; then
@@ -470,11 +578,10 @@ if [ "$has_scanner" = 1 ]; then
         ok "maiad is now in $maiad_bin; $maiad_old is a link to it"
     fi
     shipped "$service_src" "$service_file" "$service_src"
-    if [ -d "$sa_dir" ]; then
-        for f in files/clamav.cf files/sanesecurity.cf; do
-            shipped "$f" "$sa_dir/$(basename "$f")" "$f"
-        done
-    fi
+    # Maia's SpamAssassin files, where the host has them
+    for f in files/clamav.cf files/sanesecurity.cf; do
+        [ -f "$sa_dir/$(basename "$f")" ] && shipped "$f" "$sa_dir/$(basename "$f")" "$f"
+    done
     [ "$OS" = linux ] && [ -e /usr/local/bin/check-maia-ports.sh ] \
         && program linux/extras/check-maia-ports.sh /usr/local/bin/check-maia-ports.sh
     config "$cfg_tpl/maiad.conf.tmpl" "$conf_dir/maiad.conf"
@@ -541,6 +648,24 @@ if [ "$has_scanner" = 1 ] && [ "$was_running" = 1 ]; then
     fi
 fi
 
+# From the package, a maiad that does not answer on the configuration it had
+# is a reason to go back to 1.0.4: unattended at once, otherwise if wanted.
+if [ "$answers" = no ] && [ "$from_package" = 1 ]; then
+    write_rollback
+    back=1
+    if [ "$UNATTENDED" != 1 ]; then
+        ask "Put $pkg_label back now? (Y/n)"
+        read -r answer || answer=
+        case "$answer" in [nN]*) back=0 ;; esac
+    fi
+    if [ "$back" = 1 ]; then
+        stage "Putting $pkg_label back"
+        sh "$backup/rollback.sh"
+        fail "the upgrade is undone, and $pkg_label is back; maiad's log says why it did not answer"
+        exit 1
+    fi
+fi
+
 if [ "$has_scripts" = 1 ] && [ -n "$daemon_user" ]; then
     stage "configtest.pl"
     if [ "$OS" = freebsd ]; then
@@ -570,27 +695,13 @@ if [ "$backup_made" = 0 ]; then
     exit 0
 fi
 
-# rollback.sh: puts back what was replaced and removes what is new
-cat >"$backup/rollback.sh" <<ROLLBACK
-#!/bin/sh
-# Puts back what maia-upgrade.sh replaced on $(date '+%Y-%m-%d %H:%M'), and
-# removes what it added. Run as root. The database is not touched: to undo a
-# layout upgrade, restore the dump in this folder, if one was made.
-cd "\$(dirname "\$0")" || exit 1
-$( [ "$was_running" = 1 ] && { [ "$OS" = freebsd ] && echo 'service maiad onestop' || echo 'systemctl stop maiad'; } )
-( cd files && find . -type f -o -type l ) | sed 's|^\\./|/|' | while read -r f; do
-    rm -f "\$f"
-    cp -Pp "files\$f" "\$f"
-done
-while read -r f; do
-    if [ -d "\$f" ]; then rm -rf "\$f"; else rm -f "\$f"; fi
-done <new.txt
-$( [ "$OS" = linux ] && [ "$has_scanner" = 1 ] && echo 'systemctl daemon-reload' )
-$( [ "$was_running" = 1 ] && { [ "$OS" = freebsd ] && echo 'service maiad onestart' || echo 'systemctl start maiad'; } )
-echo "put back what the upgrade replaced"
-ROLLBACK
-chmod 700 "$backup/rollback.sh"
+write_rollback
 
+if [ "$from_package" = 1 ]; then
+    echo "$pkg_label was removed: it is saved as $(ls "$backup"/maia-*.pkg)."
+    echo "The configuration is in $conf_dir; links are left at $pkg_old_conf and $pkg_old_share."
+    echo "Maia is updated from now on by running the installer of a newer source tree."
+fi
 echo "Replaced: $count_replaced files; new: $count_new (listed in $backup)."
 if [ -s "$backup/kept.txt" ]; then
     echo

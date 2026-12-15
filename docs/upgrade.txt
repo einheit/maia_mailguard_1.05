@@ -13,8 +13,8 @@ upgrade can also be run by itself, the same way:
 
   sh upgrade/maia-upgrade.sh
 
-Maia 1.0.4, from the FreeBSD package (security/maia), is not upgraded this
-way yet: the upgrade says so and changes nothing.
+Maia 1.0.4 installed from the FreeBSD package (security/maia) is upgraded
+the same way, with more to it: see "From the FreeBSD package" below.
 
 
 What it does
@@ -79,11 +79,65 @@ Running the upgrade again changes nothing more: it says the host has this
 version, and lists the .pkgnew files still waiting to be merged.
 
 
+From the FreeBSD package
+------------------------
+
+On FreeBSD, the upgrade also upgrades Maia 1.0.4 installed from the maia
+package (maia-1.0.4_*). The port and the package no longer exist: they were
+removed from the ports tree, so the package can not be installed again from
+a repository, and pkg upgrade does not update Maia. From then on Maia is
+updated from its source tree, by this upgrade. The upgrade says all this,
+and what follows, before it asks.
+
+It finds what the host uses of the package: the scanner (maiad_enable, or
+maiad running) and the scripts run by cron. On a host whose web server
+serves the package's web interface (/usr/local/www/maia), it stops and
+changes nothing: upgrading the 1.0.4 web interface, whose config.php is not
+1.05's, is not done by the upgrade. A host that uses none of it is left
+alone too.
+
+Then, besides what an upgrade of 1.05 does:
+
+- It installs the packages this version of maiad and its scripts need
+  (freebsd/scripts/scanner-packages.sh, as the installers do), which can
+  upgrade packages already installed. Both database drivers are among them;
+  no database server is.
+- It saves the package in the backup folder with pkg create.
+- It marks the packages the maia package depends on (Postfix, ClamAV and
+  SpamAssassin among them) as wanted with pkg set -A 0, so that pkg
+  autoremove does not remove them once the maia package is gone.
+- It removes the package with pkg delete. The package's own deinstall step
+  deletes the configuration files and mail templates that are as shipped;
+  everything is in the backup folder first. Its message about removing the
+  vscan account by hand does not apply: maiad still runs as vscan.
+- It moves the configuration from /usr/local/etc/maia to
+  /usr/local/etc/maia-mailguard, as it is, with .pkgnew files beside it as
+  above. A mail template changed on the host (unlike its .dist copy) is
+  kept; the others are this version's. The .bak and .dist files stay in the
+  backup folder.
+- It leaves links at the old places, so that paths in the configuration and
+  cron jobs keep working:
+
+    /usr/local/etc/maia   -> /usr/local/etc/maia-mailguard
+    /usr/local/share/maia -> /usr/local/share/maia-mailguard
+
+- What the package left of its unused web interface is removed (it is in
+  the backup folder).
+
+maiad's place, its rc script's name, maiad_enable in rc.conf, the vscan
+account and /var/maiad stay as they are.
+
+The new maiad is started on the configuration the package's had. If it does
+not answer, the upgrade offers to put the package back at once, with
+rollback.sh (unattended, it does so without asking).
+
+
 Undoing it
 ----------
 
-The backup folder has rollback.sh, which puts back every file the upgrade
-replaced, removes the ones it added, and restarts maiad:
+The backup folder has rollback.sh, which removes the files the upgrade
+added, puts back every file it replaced, installs the saved maia package
+again if the upgrade removed it (pkg add), and restarts maiad:
 
   sh /var/backups/maia-upgrade-<date>-<time>/rollback.sh
 
@@ -104,8 +158,12 @@ for the upgrade to happen, and also a line
 
   UPGRADE_DB
 
-when the database's layout needs upgrading; the dump is made if the host
-has the program for it. Without these lines the upgrade stops having
+when the database's layout needs upgrading (the dump is made if the host
+has the program for it), and a line
+
+  UPGRADE_PACKAGE
+
+to upgrade from the FreeBSD package, which removes it. Without these lines the upgrade stops having
 changed nothing. The other lines of installer.tmpl are not needed for an
 upgrade.
 

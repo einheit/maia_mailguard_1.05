@@ -62,21 +62,9 @@ if [ $DBG != "0" ]; then
   read junk
 fi
 
-stage "Installing the Perl modules and SpamAssassin"
-pkg install -y p5-Template-Toolkit p5-Archive-Zip \
-  p5-BerkeleyDB p5-Convert-TNEF p5-Convert-UUlib \
-  p5-Crypt-Blowfish p5-Crypt-OpenSSL-RSA p5-DBI p5-DBD-mysql p5-DBD-Pg \
-  p5-Data-Dumper-Concise p5-Data-UUID p5-DateTime \
-  p5-Digest-SHA1 p5-GeoIP2 p5-IO-Multiplex \
-  p5-IO-Socket-INET6 p5-IO-Socket-SSL p5-IP-Country \
-  p5-LWP-Protocol-https p5-Locale-gettext \
-  p5-MIME-Base64 p5-MIME-Tools p5-Mail-DKIM p5-Mail-SPF \
-  p5-NetAddr-IP p5-Net-SSLeay p5-Net-Server p5-NetAddr-IP \
-  p5-Net-CIDR-Lite p5-Net-DNS p5-forks p5-Unix-Syslog \
-  p5-Text-CSV spamassassin razor-agents p5-App-cpanminus
-
-  # needed for maiadbtool
-  cpanm Net/LDAP/LDIF.pm
+# the Perl modules, SpamAssassin, maiad's helper programs and ClamAV
+. "./${OS}/scripts/scanner-packages.sh"
+install_scanner_packages
 
 
 stage "Setting up the vscan account, maiad and its scripts"
@@ -112,19 +100,6 @@ mkdir -p /usr/local/etc/maia-mailguard/
 cp maia.conf /usr/local/etc/maia-mailguard/maia.conf 
 cp maiad.conf /usr/local/etc/maia-mailguard/maiad.conf
 cp ${OS}/etc/maiad.rc /usr/local/etc/rc.d/maiad
-
-stage "Installing maiad's helper programs"
-# maiad helpers
-pkg install -y arc arj lha lzop nomarch rar unrar \
- unarj zoo unzoo cabextract ripole rpm2cpio
-# 7-Zip: maiad unpacks 7z, xz, lzma, zst and ISO files with it ($sevenzip)
-pkg install -y 7-zip || warn "7-Zip not found"
-
-stage "Installing ClamAV"
-# clamav anti virus 
-pkg install -y clamav
-freshclam
-sigtool -V
 
 # install mysql server if called for -
 DBINST=`grep DB_INSTALL installer.tmpl | wc -l`
