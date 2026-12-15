@@ -14,13 +14,14 @@
 # Before anything is installed, the upgrade saves the package with pkg
 # create, copies its folders to the backup folder, and marks the packages it
 # depends on as wanted, so that pkg autoremove does not take Postfix, ClamAV,
-# SpamAssassin and the rest; a locked package is unlocked (rollback.sh locks
-# it again). pkg install may then remove the package itself: its port is
-# gone, and when pkg can not install something it depends on next to what
-# is installed (an old postgresql15-client, say), it drops the package
-# instead. Otherwise the upgrade removes it (pkg delete). It moves the configuration to
-# /usr/local/etc/maia-mailguard, leaves links at the old places, and
-# installs 1.05 for what the host uses.
+# SpamAssassin and the rest. The package is locked then (pkg lock), if it is
+# not already, so that pkg install leaves it alone: its port is gone, and
+# when pkg can not install something it depends on next to what is
+# installed (an old postgresql15-client, say), it removes an unlocked
+# package instead. The upgrade unlocks it to remove it (pkg delete) once the
+# packages are installed; rollback.sh puts the lock back as it was. It moves
+# the configuration to /usr/local/etc/maia-mailguard, leaves links at the
+# old places, and installs 1.05 for what the host uses.
 #
 # When pkg has removed the package already, before the upgrade (pkg_gone),
 # the upgrade carries on from what the package left in its folders: there is
@@ -63,17 +64,19 @@ package_announce() {
     else
         echo "  - The package is saved first, with pkg create in the backup folder, and"
         echo "    rollback.sh puts it back with pkg add. Then it is removed (pkg delete"
-        echo "    maia)$( [ "$pkg_removed_by_install" = 1 ] && echo ', or by pkg install, which removes it (above)')."
+        echo "    maia)."
         if [ "$pkg_locked" = 1 ]; then
-            echo "  - It is locked (pkg lock): it is unlocked to be removed, and rollback.sh"
+            echo "  - It is locked (pkg lock), and stays locked while packages are installed,"
+            echo "    so that pkg leaves it alone; it is unlocked to be removed. rollback.sh"
             echo "    locks it again."
+        else
+            echo "  - It is locked (pkg lock) while packages are installed, so that pkg leaves"
+            echo "    it alone, and unlocked to be removed."
         fi
         if [ -n "$pkg_deps_missing" ]; then
             echo "  - It depends on packages that are not installed: $pkg_deps_missing."
-            echo "    pkg install may try to install them, find that one clashes with a"
-            echo "    package installed, and remove the maia package instead; pkg's dry run"
-            echo "    does not show that. The upgrade carries on from the saved package"
-            echo "    either way."
+            echo "    Unlocked, pkg install could remove it for that, as it can not install"
+            echo "    them next to what is installed; locked, it is left alone."
         fi
     fi
     echo "  - The FreeBSD port and package (security/maia) no longer exist: they were"
@@ -114,8 +117,11 @@ package_announce() {
 
 # package_save: before anything is installed, the package saved with pkg
 # create, its folders copied to the backup folder, and the packages it
-# depends on marked as wanted; a locked package is unlocked, to be removed.
-# Of a package pkg has removed, only what it left in its folders is copied.
+# depends on marked as wanted (a locked one is unlocked for that, and locked
+# again). The package is locked, if it is not, until package_remove: the
+# backup folder records how it was (maia-locked, or maia-lock-added), for
+# rollback.sh. Of a package pkg has removed, only what it left in its
+# folders is copied.
 pkg_saved=0
 package_save() {
     make_backup
@@ -144,13 +150,21 @@ package_save() {
     : >"$backup/packages-marked.txt"
     for dep in $(pkg query '%dn' maia); do
         if [ "$(pkg query '%a' "$dep" 2>/dev/null)" = 1 ]; then
+            _relock=0
+            [ "$(pkg query '%k' "$dep")" = 1 ] && pkg unlock -y "$dep" >/dev/null && _relock=1
             pkg set -y -A 0 "$dep" </dev/null >/dev/null && echo "$dep" >>"$backup/packages-marked.txt"
+            [ "$_relock" = 1 ] && pkg lock -y "$dep" >/dev/null
         fi
     done
     ok "the $pkg_deps_count packages it depends on are marked as wanted ($(wc -l <"$backup/packages-marked.txt" | tr -d ' ') of them had been installed only for it)"
     if [ "$(pkg query '%k' maia)" = 1 ]; then
-        pkg unlock -y maia >/dev/null && : >"$backup/maia-locked" \
-            && ok "it is unlocked, to be removed (rollback.sh locks it again)"
+        : >"$backup/maia-locked"
+        ok "it is locked, and stays so while packages are installed (rollback.sh locks it again)"
+    elif pkg lock -y maia >/dev/null; then
+        : >"$backup/maia-lock-added"
+        ok "it is locked while packages are installed, so that pkg leaves it alone"
+    else
+        warn "it could not be locked: pkg install may remove it (it is saved)"
     fi
     pkg_saved=1
     return 0
@@ -161,6 +175,7 @@ package_save() {
 package_remove() {
     if pkg info -e maia; then
         stage "Removing $pkg_label"
+        pkg unlock -y maia >/dev/null 2>&1
         if ! pkg delete -y maia; then
             fail "pkg delete maia failed"
             return 1

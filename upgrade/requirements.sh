@@ -178,14 +178,16 @@ PKG
 
 # pkg_verdict STOP: what the plan means. Packages pkg would remove stop the
 # upgrade (maia aside, in package mode: the upgrade removes it anyway, and
-# has saved it); so do locked packages it would have to change, unless the
-# person goes on and leaves them locked (pkg_locked_ok). STOP is what the
-# upgrade says when it stops.
-pkg_locked_ok=0; pkg_removed_by_install=0
+# has saved it). So do locked packages that make pkg install refuse the
+# line (it asks for them by name, or would have to change them), unless they
+# may be unlocked for the install and locked again afterwards
+# (pkg_unlock_ok): asked, or, unattended, a line UPGRADE_UNLOCK in
+# installer.tmpl. Left locked, they would make pkg install refuse the whole
+# package line. STOP is what the upgrade says when it stops.
+pkg_unlock_ok=0
 pkg_verdict() {
     _removes=$pkg_removes; _locked=$pkg_plan_locked
     if [ "${from_package:-0}" = 1 ]; then
-        echo "$pkg_removes" | grep -q -x maia && pkg_removed_by_install=1
         _removes=$(echo "$pkg_removes" | grep -v -x maia)
         _locked=$(echo "$pkg_plan_locked" | grep -v -x maia)
     fi
@@ -196,51 +198,94 @@ pkg_verdict() {
         fail "web-packages.sh shows why. $1."
         exit 1
     fi
-    if [ -n "$_locked" ] && [ "$pkg_locked_ok" = 0 ]; then
-        warn "These packages are locked (pkg lock), and pkg install would have to change them:"
+    if [ -n "$_locked" ] && [ "$pkg_unlock_ok" = 0 ]; then
+        warn "These packages are locked (pkg lock), and pkg install would not go on with them locked:"
         echo "$_locked" | sed 's/^/  /'
-        echo "pkg leaves them as they are, and then does not install what needs them changed."
+        echo "pkg install would refuse the whole package line (it asks for them, or would"
+        echo "have to change them). The upgrade can unlock them for the install and lock"
+        echo "them again right after, at the versions they have then."
         if [ "$UNATTENDED" = 1 ]; then
-            fail "unlock them (pkg unlock -y NAME), then run the upgrade again. $1."
-            exit 1
+            if in_tmpl UPGRADE_UNLOCK; then
+                pkg_unlock_ok=1
+            else
+                fail "unattended install, and installer.tmpl has no line UPGRADE_UNLOCK: $1."
+                fail "add a line UPGRADE_UNLOCK to installer.tmpl to have them unlocked and"
+                fail "locked again (see docs/upgrade.txt), or unlock them yourself"
+                exit 1
+            fi
+        else
+            ask "Unlock them for the install and lock them again afterwards (Enter), or stop here (s)?"
+            read -r answer || answer=
+            case "$answer" in
+            [sS]*) fail "stopped: $1."; exit 1 ;;
+            *) pkg_unlock_ok=1 ;;
+            esac
         fi
-        ask "Stop here, to unlock them first (Enter), or go on and leave them locked (g)?"
-        read -r answer || answer=
-        case "$answer" in
-        [gG]*) pkg_locked_ok=1 ;;
-        *) fail "unlock them (pkg unlock -y NAME), then run the upgrade again. $1."; exit 1 ;;
-        esac
     fi
-    if [ "$pkg_removed_by_install" = 1 ]; then
-        warn "pkg install would remove the maia package itself: its port is gone, so pkg"
-        warn "can not upgrade it. It is saved before anything is installed."
-    elif [ -z "$_removes$_locked" ]; then
+    if [ -n "$_locked" ]; then
+        ok "they will be unlocked for the install, and locked again right after"
+    elif [ -z "$_removes" ]; then
         ok "pkg would remove nothing, and change no locked package"
     fi
     return 0
 }
 
 # pkg_guard FUNCTION: on FreeBSD, what pkg would do is checked again just
-# before the package lines run, and the packages installed are listed, for
-# pkg_after
+# before the package lines run, and the locked packages it would have to
+# change are unlocked (pkg_relock locks them again); the packages installed
+# are listed, for pkg_after. In package mode the maia package is locked
+# then (package_save), so that pkg leaves it alone: should pkg have to
+# change it all the same, it is unlocked instead, and pkg may remove it (it
+# is saved).
 pkg_guard() {
     [ "$OS" = freebsd ] || return 0
     pkg_plan "$1"
+    if [ "${from_package:-0}" = 1 ] && echo "$pkg_plan_locked" | grep -q -x maia; then
+        warn "pkg install would have to change the maia package, which is locked: it is"
+        warn "unlocked, and pkg may remove it (it is saved in $backup)"
+        pkg unlock -y maia >/dev/null
+        pkg_plan "$1"
+    fi
     pkg_verdict "$nothing"
+    for _p in $(echo "$pkg_plan_locked" | grep -v -x maia); do
+        if pkg unlock -y "$_p" >/dev/null; then
+            echo "$_p" >>"$tmp/pkg-unlocked"
+            [ "${backup_made:-0}" = 1 ] && echo "$_p" >>"$backup/packages-unlocked.txt"
+            ok "$_p is unlocked for the install"
+        fi
+    done
     pkg query '%n' | sort >"$tmp/pkg-before"
 }
 
-# pkg_after: what pkg removed, once the package lines have run. pkg's dry run
-# can not see every removal: only once it has downloaded the packages does
-# pkg compare their files with those installed. When two clash it plans
-# again, and may then remove an installed package that is not in the
-# repository, with no question asked under -y. That happened to the maia
+# pkg_relock: the packages pkg_guard unlocked are locked again, at the
+# versions they have now. Run after each package line, and when the upgrade
+# stops.
+pkg_relock() {
+    [ -f "$tmp/pkg-unlocked" ] || return 0
+    while read -r _p; do
+        if pkg info -e "$_p" && pkg lock -y "$_p" >/dev/null; then
+            ok "$_p is locked again ($(pkg query '%v' "$_p"))"
+        else
+            warn "$_p could not be locked again"
+        fi
+    done <"$tmp/pkg-unlocked"
+    rm -f "$tmp/pkg-unlocked"
+}
+
+# pkg_after: once the package lines have run, the packages pkg_guard
+# unlocked are locked again, and what pkg removed is said. pkg's dry run can
+# not see every removal: only once it has downloaded the packages does pkg
+# compare their files with those installed. When two clash it plans again,
+# and may then remove an installed package that is not in the repository,
+# with no question asked under -y. That happened to an unlocked maia
 # package on a host where it still depended on postgresql15-client, which
-# clashed with the postgresql18-client installed. Each package removed other
-# than maia is named, and listed in packages-removed.txt in the backup
-# folder.
+# clashed with the postgresql18-client installed; the upgrade keeps the
+# package locked now. Each package removed other than maia is named, and
+# listed in packages-removed.txt in the backup folder.
 pkg_after() {
-    [ "$OS" = freebsd ] && [ -f "$tmp/pkg-before" ] || return 0
+    [ "$OS" = freebsd ] || return 0
+    pkg_relock
+    [ -f "$tmp/pkg-before" ] || return 0
     pkg query '%n' | sort >"$tmp/pkg-now"
     _gone=$(comm -23 "$tmp/pkg-before" "$tmp/pkg-now")
     rm -f "$tmp/pkg-before"

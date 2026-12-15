@@ -445,7 +445,13 @@ done <dirs.txt
 for p in maia-*.pkg; do
     [ -f "\$p" ] && ! pkg info -e maia && pkg add -M "\$p"
 done
+# the locks as they were: maia's, and those of the packages the upgrade
+# unlocked for pkg install (they stay at the versions pkg installed)
 [ -f maia-locked ] && pkg lock -y maia
+[ -f maia-lock-added ] && pkg info -e maia && pkg unlock -y maia
+[ -f packages-unlocked.txt ] && while read -r p; do
+    pkg info -e "\$p" && pkg lock -y "\$p"
+done <packages-unlocked.txt
 $( [ "$OS" = linux ] && [ "$has_scanner" = 1 ] && echo 'systemctl daemon-reload' )
 $( rollback_start )
 echo "put back what the upgrade replaced"
@@ -457,6 +463,13 @@ tmp=$(mktemp -d) || exit 1
 # A stop once the backup folder is made (an error, or Ctrl-C) writes
 # rollback.sh there, and says so (the upgrade's end writes it anyway)
 on_exit() {
+    # stopped half way: what pkg_guard unlocked is locked again, and a lock
+    # the upgrade put on maia goes, while the package is still there
+    command -v pkg_relock >/dev/null 2>&1 && pkg_relock
+    if [ "$backup_made" = 1 ] && [ ! -f "$backup/rollback.sh" ] && [ -f "$backup/maia-lock-added" ] \
+            && pkg info -e maia >/dev/null 2>&1; then
+        pkg unlock -y maia >/dev/null 2>&1
+    fi
     if [ "$backup_made" = 1 ] && [ ! -f "$backup/rollback.sh" ]; then
         write_rollback
         fail "the upgrade stopped before it was done: sh $backup/rollback.sh puts back what it changed"

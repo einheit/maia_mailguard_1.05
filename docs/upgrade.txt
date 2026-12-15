@@ -267,29 +267,37 @@ Before it asks, it checks what pkg would do with the package lines it is
 going to run, with pkg's dry run (pkg install -n):
 
 - If pkg would remove a package, it stops and lists it, having changed
-  nothing. The maia package itself is the exception: pkg may remove it, as
-  its port is gone, so pkg can not upgrade it. The upgrade removes it
+  nothing. The maia package itself is the exception: the upgrade removes it
   anyway, and saves it before anything is installed.
-- If pkg would have to change a locked package (pkg lock), it lists it: pkg
-  leaves a locked package as it is, and then does not install what needs it
-  changed. It stops, so that it can be unlocked first, or, when asked
-  (interactively only), goes on and leaves it locked. A locked maia
-  package is unlocked to be removed, and rollback.sh locks it again.
+- If pkg install would not go on with a package locked (pkg lock), it
+  lists it: a locked package that the package line asks for by name, or
+  that pkg would have to change, makes pkg install refuse the whole line.
+  The upgrade offers to unlock it for the install and lock it again right
+  after, at the version it has then; or it stops, having changed nothing. Unattended, a line UPGRADE_UNLOCK in installer.tmpl allows the
+  unlocking; without it the upgrade stops. rollback.sh locks such packages
+  again too, should the upgrade stop half way; it does not take them back
+  to their earlier versions.
 
-The dry run does not show every removal. Only once it has downloaded the
-packages does pkg compare their files with those installed. When two clash
-it plans again, and may then remove an installed package that is not in
-the repository, without asking under -y. A maia package that still
-depends on an old PostgreSQL client that is not installed any more (pkg
-upgrade can leave it so, when the package is locked) is removed this way:
-pkg upgrades a package the maia package depends on, such as p5-DBD-Pg,
-plans to install the old client along with it, finds that it clashes with
-the client installed (postgresql15-client with postgresql18-client, say), and
-removes the maia package instead. The announcement names what the package
-depends on that is not installed. The upgrade carries on from the saved
-package, as above. It also compares the packages installed before and
-after each package line, and names any that pkg removed besides maia (they
-are listed in packages-removed.txt in the backup folder).
+The maia package is kept locked while the packages are installed: locked
+already, it stays so; otherwise the upgrade locks it, once it is saved.
+pkg then leaves it alone, and the old maiad keeps running until the upgrade
+removes the package itself. Unlocked, pkg could remove it on its own: its
+port is gone, and a package that is not in the repository is what pkg
+removes when it can not install everything next to what is installed. A
+maia package that still depends on an old PostgreSQL client that is not
+installed any more (pkg upgrade can leave it so, when the package is
+locked) went that way on one host: pkg upgraded p5-DBD-Pg, planned to
+install the old client along with it, found once it had downloaded it that
+it clashed with the client installed (postgresql15-client with
+postgresql18-client), and removed the maia package instead. Its dry run
+does not show that: only once it has downloaded the packages does pkg
+compare their files with those installed. The announcement names what the
+package depends on that is not installed. Should pkg have to change the
+locked maia package all the same, it is unlocked, and pkg may remove it;
+the upgrade carries on from the saved package then. It also compares the
+packages installed before and after each package line, and names any that
+pkg removed besides maia (they are listed in packages-removed.txt in the
+backup folder).
 
 Then, besides what an upgrade of 1.05 does:
 
@@ -297,12 +305,14 @@ Then, besides what an upgrade of 1.05 does:
   folders there, and marks the packages the maia package depends on
   (Postfix, ClamAV and SpamAssassin among them) as wanted with pkg set -A 0,
   so that pkg autoremove does not remove them once the maia package is
-  gone. All this comes before anything is installed.
+  gone (a locked one is unlocked for that, and locked again). All this
+  comes before anything is installed.
 - It installs the packages this version of maiad and its scripts need
   (freebsd/scripts/scanner-packages.sh, as the installers do), which can
   upgrade packages already installed. Both database drivers are among them;
   no database server is. Just before, it checks again what pkg would do.
-- It removes the package with pkg delete, unless pkg install has. The
+- It unlocks the package and removes it with pkg delete, unless pkg
+  install has. The
   package's own deinstall step
   deletes the configuration files and mail templates that are as shipped;
   everything is in the backup folder first. Its message about removing the
@@ -402,7 +412,8 @@ Undoing it
 
 The backup folder has rollback.sh, which removes the files the upgrade
 added, puts back every file it replaced, installs the saved maia package
-again if it was removed (pkg add), and locks it if it was locked, and
+again if it was removed (pkg add), and locks it if it was locked (and the
+packages the upgrade unlocked for pkg install), and
 starts what ran before: maiad, or the old service of an install from before
 1.05:
 
@@ -438,7 +449,13 @@ has the program for it), and a line
 
   UPGRADE_PACKAGE
 
-to upgrade from the FreeBSD package, which removes it.
+to upgrade from the FreeBSD package, which removes it. A line
+
+  UPGRADE_UNLOCK
+
+lets it unlock the locked packages pkg install would have to change, and
+lock them again afterwards; without it, the upgrade stops on them having
+changed nothing.
 
 The roles found are used, unless a line ROLES= gives them, as typed at the
 prompt (mx can be named, and changes nothing):
