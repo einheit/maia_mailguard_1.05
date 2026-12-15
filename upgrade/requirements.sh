@@ -82,7 +82,13 @@ scan_missing() {
         _conf=$tmp/empty-maia.conf
     fi
     sed "s|$conf_dir/maia.conf|$_conf|g" "$scripts_src/configtest.pl" >"$tmp/configtest.pl"
-    perl "$tmp/configtest.pl" >"$tmp/configtest-before" 2>&1
+    # (stopped after 45 seconds, as at the end of the upgrade)
+    _ct=0
+    timeout 45 perl "$tmp/configtest.pl" </dev/null >"$tmp/configtest-before" 2>&1 || _ct=$?
+    if [ "$_ct" = 124 ]; then
+        warn "configtest.pl did not finish in 45 seconds, so it was stopped: what it"
+        warn "had not checked yet is not listed below"
+    fi
     # (the driver for the database this host does not use is not needed)
     _other=nothing-else
     case "$(perl -e 'our $dsn; do $ARGV[0]; print $dsn =~ /^dbi:(\w+):/i ? lc($1) : ""' "$_conf" 2>/dev/null)" in

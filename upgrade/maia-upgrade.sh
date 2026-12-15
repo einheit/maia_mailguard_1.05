@@ -1298,12 +1298,19 @@ fi
 
 if [ "$has_scripts" = 1 ] && [ -n "$daemon_user" ]; then
     stage "configtest.pl"
+    # (stopped after 45 seconds: it takes a few seconds, and a check
+    # that waits for ever, as one did in a FreeBSD jail, must not hold
+    # the upgrade up at its end)
+    ct=0
     if [ "$OS" = freebsd ]; then
-        su -m "$daemon_user" -c "$scripts_dir/configtest.pl" >"$tmp/configtest" 2>&1
+        timeout 45 su -m "$daemon_user" -c "$scripts_dir/configtest.pl" </dev/null >"$tmp/configtest" 2>&1 || ct=$?
     else
-        su -s /bin/sh "$daemon_user" -c "$scripts_dir/configtest.pl" >"$tmp/configtest" 2>&1
+        timeout 45 su -s /bin/sh "$daemon_user" -c "$scripts_dir/configtest.pl" </dev/null >"$tmp/configtest" 2>&1 || ct=$?
     fi
-    if grep -q -i -e 'FAILED' -e 'NOT INSTALLED' -e 'not found' "$tmp/configtest"; then
+    if [ "$ct" = 124 ]; then
+        warn "configtest.pl did not finish in 45 seconds, so it was stopped: run"
+        warn "$scripts_dir/configtest.pl to see where it waits"
+    elif grep -q -i -e 'FAILED' -e 'NOT INSTALLED' -e 'not found' "$tmp/configtest"; then
         grep -i -e 'FAILED' -e 'NOT INSTALLED' -e 'not found' -e 'WARN' "$tmp/configtest" | sed 's/^/  /'
         warn "configtest.pl reports the problems above; $scripts_dir/configtest.pl shows all it checks"
     else

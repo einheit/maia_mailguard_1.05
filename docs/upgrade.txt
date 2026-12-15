@@ -84,8 +84,9 @@ What it does
 
 7. It starts maiad, if the host scans mail, and checks that it answers,
    runs configtest.pl, which reports anything this version needs that is
-   not installed, and sums up: what was replaced and added, which files
-   were kept with a .pkgnew beside them, and files of the web interface
+   not installed (it is stopped after 45 seconds, should it not finish: it
+   takes a few seconds), and sums up: what was replaced and added, which
+   files were kept with a .pkgnew beside them, and files of the web interface
    this version does not have (left where they are).
 
 Running the upgrade again changes nothing more: it says the host has this
