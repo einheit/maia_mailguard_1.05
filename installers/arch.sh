@@ -122,8 +122,17 @@ chown -R maia:maia /var/lib/maia
 chown -R maia:clamav /var/lib/maia/tmp
 chmod 2775 /var/lib/maia/tmp
 
+# Arch keeps sa-learn in /usr/bin/vendor_perl, not in /usr/bin, where
+# maia.conf's $sa_learn has it (maiadbtool.pl --expire-bayes runs it)
+if sa_learn=`command -v sa-learn`; then
+  sed -i "s|^\\\$sa_learn = .*|\\\$sa_learn = '$sa_learn';|" maia.conf
+else
+  warn "sa-learn not found: set \$sa_learn in /etc/maia/maia.conf to where it is"
+fi
+
 mkdir -p /etc/maia
-cp maia.conf maiad.conf /etc/maia/
+# they hold the database password: root's, readable by the maia account
+install -o root -g maia -m 640 maia.conf maiad.conf /etc/maia/
 
 stage "Installing maiad's helper programs"
 # maiad helpers
@@ -228,23 +237,46 @@ done
 
 chmod 775 /var/www/html/maia/themes/*/compiled
 chown http:http /var/www/html/maia/themes/*/compiled
-cp config.php /var/www/html/maia/
+# the Smarty 3 that install_web_packages put in /usr/share/php/Smarty
+arch-fix-smarty-path.sh config.php || exit 1
+# it holds the database password: root's, readable by the web server's PHP
+install -o root -g http -m 640 config.php /var/www/html/maia/config.php
 mkdir /var/www/cache
 chown http:http /var/www/cache
 chmod 775 /var/www/cache
 
 ln -s /var/www/html/maia /srv/http
-patch -p1 /etc/httpd/conf/httpd.conf < files/httpd.conf-arch.patch
-cp -a files/php.conf-fpm /etc/httpd/conf/conf.d/php.conf
-patch -p1 /etc/php/php.ini < files/php.ini.patch
+
+# Apache: PHP through php-fpm, and index.php as the index page of Maia's
+# folder, in a file of their own; httpd.conf is not changed. Arch's
+# httpd.conf reads conf/conf.d/*.conf.
+mkdir -p /etc/httpd/conf/conf.d
+grep -q '^[[:space:]]*IncludeOptional[[:space:]]*conf/conf\.d/\*\.conf' /etc/httpd/conf/httpd.conf ||
+  echo 'IncludeOptional conf/conf.d/*.conf' >>/etc/httpd/conf/httpd.conf
+cp files/php.conf-fpm /etc/httpd/conf/conf.d/php.conf
+
+# PHP: the extensions and settings the web interface needs, in a file of
+# their own; php.ini is not changed. An extension PHP loads already, or
+# that is not there, is left out (admin/configtest.php names any missing).
+ext_dir=`php -r 'echo ini_get("extension_dir");'`
+loaded=`php -m`
+{
+  echo "; Maia Mailguard's web interface: the PHP extensions and settings it"
+  echo "; needs. Written by installers/arch.sh; php.ini is not changed."
+  for e in bcmath gd gettext iconv ldap mysqli pdo_mysql pdo_pgsql pgsql mcrypt; do
+    echo "$loaded" | grep -qix "$e" && continue
+    [ -f "$ext_dir/$e.so" ] && echo "extension=$e"
+  done
+  echo 'short_open_tag = On'
+  echo 'include_path = ".:/usr/lib/php:/usr/lib/php/pear"'
+  echo 'mbstring.detect_order = auto'
+} >/etc/php/conf.d/maia.ini
 
 stage "Restarting the web server"
 killall httpd
 systemctl enable --now httpd
 systemctl enable --now php-fpm
 
-# set smarty path in config.php
-arch-fix-smarty-path.sh
 
 ok "stage 2 complete"
 

@@ -52,14 +52,11 @@ What goes where
                                     link to /etc/spamassassin), with Maia's
                                     clamav.cf and sanesecurity.cf
 
-maia.conf, maiad.conf and config.php hold the database password. The
-installer copies them as root, with the mode root's umask gives (644 as a
-rule). On a host other people log in to, tighten them:
-
-  chown root:maia /etc/maia/maia.conf /etc/maia/maiad.conf
-  chmod 640 /etc/maia/maia.conf /etc/maia/maiad.conf
-  chown root:www-data /var/www/html/maia/config.php
-  chmod 640 /var/www/html/maia/config.php
+maia.conf, maiad.conf and config.php hold the database password, so they
+are root's, mode 640, and no other account can read them but the group
+that needs them: maia for maia.conf and maiad.conf, and www-data, the web
+server's account, for config.php. An upgrade sets them so on a host
+installed earlier (docs/upgrade.txt).
 
 
 Accounts
@@ -151,10 +148,18 @@ interface, and no maiad, ClamAV or SpamAssassin, for a web server apart
 from the mail scanner. The themes' compiled folders and the cache folder
 are www-data's there, as the host has no maia account.
 
-It sets Postfix up the same way as the full installer, content_filter
-included. With no maiad on the host nothing listens on 127.0.0.1:10024, and
-mail the web interface sends would wait in the queue. Take the filter out
-there:
+Postfix there takes mail only from the host itself (inet_interfaces =
+loopback-only) and has no content_filter, as there is no maiad to hand
+mail to. The web interface sends its mail through 127.0.0.1:10025, as on
+a full install, and the host's own mail (cron's, the system's) is
+delivered as it would be without Maia. Mail for the domains Maia guards
+goes to the mail scanner, not here.
+
+A web-only host installed earlier has the full installer's Postfix
+settings: content_filter hands mail to maiad on 127.0.0.1:10024, where
+nothing listens, so the host's own mail waits in the queue (the web
+interface's own mail is not held up). An upgrade points this out at its
+end, and changes nothing. To take the filter out:
 
   postconf -X content_filter
   postfix reload

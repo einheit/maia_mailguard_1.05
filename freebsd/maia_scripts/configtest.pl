@@ -374,6 +374,25 @@
             if (!@layout && -e '/usr/local/sbin/maiad');
     }
 
+    # sa-learn, which maiadbtool.pl --expire-bayes runs: the one $sa_learn in
+    # maia.conf names, or else the one in PATH. (Arch keeps it in
+    # /usr/bin/vendor_perl, not in /usr/bin.)
+    {
+        my $learn = (defined($sa_learn) && $sa_learn ne '') ? $sa_learn : 'sa-learn';
+        my $found;
+        if ($learn =~ m{/}) {
+            $found = $learn if -x $learn;
+        } else {
+            ($found) = grep { -x $_ } map { "$_/$learn" } split(/:/, $ENV{PATH} || '');
+        }
+        if (defined $found) {
+            printf("%-" . COLUMN_1_WIDTH . "s : %s\n", "sa-learn", "OK ($found)");
+        } else {
+            printf("%-" . COLUMN_1_WIDTH . "s : %s\n", "sa-learn",
+                   "NOT FOUND ($learn: set \$sa_learn in $config_file to where sa-learn is)");
+        }
+    }
+
     if ($have_dbi && ($have_dbd_mysql || $have_dbd_pg)) {
 
         my $dbh, $dbtype, $dbversion;

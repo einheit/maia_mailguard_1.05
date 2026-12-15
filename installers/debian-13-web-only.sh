@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 #
-# debian 13 installer
+# debian 13 installer, for a host that has the web interface alone: Apache,
+# PHP, the web interface, and Postfix to send its mail. No maiad, ClamAV,
+# SpamAssassin or database server.
 #
 
 OS=`uname | tr '[A-Z]' '[a-z]'`
@@ -26,10 +28,10 @@ echo "This installer is for Debian 13 Trixie web portal"
 echo 
 echo "Be sure the system is up to date before running this script!"
 echo 
-echo "This script installs and configures the postfix MTA"
-echo "If you wish to use something other than postfix,"
-echo "you will need to install and set up that MTA after"
-echo "the completion of this script, or install manually"
+echo "This script installs Postfix, set up to send the web interface's mail"
+echo "and to listen on this host only. If you wish to use something other"
+echo "than Postfix, you will need to install and set it up after the"
+echo "completion of this script, or install manually"
 echo 
 ask "<ENTER> to continue or CTRL-C to stop..."
 pause
@@ -87,10 +89,13 @@ apt install -y curl wget telnet
 apt install -y file
 
 stage "Setting up Postfix"
-# call postfix setup script
+# Postfix sends the web interface's mail, through 127.0.0.1:10025, as the
+# web interface's smtp_server and smtp_port have it. There is no maiad on
+# this host to filter mail, so it has no content_filter, and it listens on
+# this host only.
 systemctl enable postfix
 systemctl start postfix
-postfix-setup.sh
+postfix-setup.sh --web-only
 systemctl restart postfix
 
 
@@ -115,9 +120,10 @@ done
 
 chmod 775 /var/www/html/maia/themes/*/compiled
 chown www-data:www-data /var/www/html/maia/themes/*/compiled
-cp config.php /var/www/html/maia/
+# it holds the database password: root's, readable by the web server's PHP
+install -o root -g www-data -m 640 config.php /var/www/html/maia/config.php
 mkdir /var/www/cache
-chown -R www-data.www-data /var/www/cache
+chown -R www-data:www-data /var/www/cache
 chmod 775 /var/www/cache
 
 stage "Restarting the web server"

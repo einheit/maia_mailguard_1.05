@@ -5,8 +5,9 @@ How Maia is installed on Fedora, and what is particular to it. AlmaLinux,
 Rocky Linux, RHEL and CentOS Stream have their own notes,
 docs/README-rhel-family.txt.
 
-  Release      Fedora 42
-  Installer    installers/fedora-42.sh, which ./install runs on Fedora 42
+  Releases     Fedora 44 and 45, the ones Fedora supports
+  Installer    installers/fedora.sh, one for every release, which ./install
+               runs on any Fedora
   Unattended   docs/linux-unattended-install.txt
   Upgrading    run ./install again: docs/upgrade.txt
 
@@ -14,17 +15,17 @@ docs/README-rhel-family.txt.
 
 or, from the top of the source tree, as root:
 
-  bash installers/fedora-42.sh
+  bash installers/fedora.sh
 
 The installer puts everything on one machine: Postfix, ClamAV,
 SpamAssassin, maiad and Maia's scripts, the web interface with Apache, and,
 when asked to, MariaDB with Maia's database.
 
-Fedora 42 reached its end of life in May 2026, and there is no installer
-for a later Fedora yet. ./install goes by the release number: on a later
-Fedora it says it has no installer for it and names
-installers/fedora-42.sh, which can be run there by hand but has not been
-tried on it.
+A Fedora release is supported for about 13 months, so the installer is
+not named for one: it is made for the releases supported when it was
+last changed, Fedora 44 and 45. On an earlier release it warns that the
+release no longer gets updates, and goes on. Earlier versions of Maia had
+installers/fedora-42.sh instead.
 
 
 What goes where
@@ -57,14 +58,11 @@ What goes where
   /etc/clamd.d/scan.conf            clamd's configuration, replaced by the
                                     installer (see below)
 
-maia.conf, maiad.conf and config.php hold the database password. The
-installer copies them as root, with the mode root's umask gives (644 as a
-rule). On a host other people log in to, tighten them:
-
-  chown root:maia /etc/maia/maia.conf /etc/maia/maiad.conf
-  chmod 640 /etc/maia/maia.conf /etc/maia/maiad.conf
-  chown root:apache /var/www/html/maia/config.php
-  chmod 640 /var/www/html/maia/config.php
+maia.conf, maiad.conf and config.php hold the database password, so they
+are root's, mode 640, and no other account can read them but the group
+that needs them: maia for maia.conf and maiad.conf, and apache, which
+PHP-FPM runs as, for config.php. An upgrade sets them so on a host
+installed earlier (docs/upgrade.txt).
 
 
 Accounts
@@ -89,6 +87,24 @@ Red Hat Enterprise Linux family. The rest:
 - From CPAN, with cpanm (in /usr/local/share/perl5 and
   /usr/local/lib64/perl5): IP::Country::Fast, IO::Socket::INET6 and
   Crypt::Blowfish. make and gcc are installed for building them.
+- DBD::mysql 4.052, from CPAN, built against MariaDB Connector/C
+  (mariadb-connector-c-devel), in place of Fedora's perl-DBD-MySQL. That
+  one is built against MySQL's client library, which from Fedora 45 is
+  MySQL 9.7's, and MySQL 9 can not log in to MariaDB as Maia's accounts
+  do (mysql_native_password): "Authentication plugin
+  'mysql_native_password' cannot be loaded". DBD::mysql 5.x builds only
+  against MySQL's library, so it is the last 4.x. Perl reads
+  /usr/local/lib64/perl5 before Fedora's own modules.
+
+  A host installed earlier has Fedora's perl-DBD-MySQL. Upgraded to
+  Fedora 45 (dnf system-upgrade), it loses its database connection in
+  the same way: build DBD::mysql as the installer does, then restart
+  maiad:
+
+    dnf install -y gcc make perl-devel mariadb-connector-c-devel
+    cpanm --notest --configure-args="--mysql_config=$(command -v mariadb_config)" \
+      DVEEDEN/DBD-mysql-4.052.tar.gz
+    systemctl restart maiad
 - From PEAR, with pear: Auth_SASL, Log, Mail_Mime, Mail_mimeDecode (with a
   fix for PHP 8, from linux/scripts/fixup-Mail_mimeDecode.sh), Net_Socket,
   Net_SMTP, Pager, Net_POP3, Net_IMAP, Numbers_Roman, Numbers_Words.

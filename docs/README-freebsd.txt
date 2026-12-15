@@ -68,15 +68,11 @@ maiad, the scripts and the templates are root's (root:wheel). The scripts
 and maiad are FreeBSD's own copies in the source tree (freebsd/sbin/maiad,
 freebsd/maia_scripts), which start with #!/usr/local/bin/perl.
 
-maia.conf, maiad.conf and config.php hold the database password. The
-installer copies them as root, with the mode root's umask gives (644 as a
-rule). On a host other people log in to, tighten them:
-
-  cd /usr/local/etc/maia-mailguard
-  chown root:vscan maia.conf maiad.conf
-  chmod 640 maia.conf maiad.conf
-  chown root:www /usr/local/www/maia-mailguard/config.php
-  chmod 640 /usr/local/www/maia-mailguard/config.php
+maia.conf, maiad.conf and config.php hold the database password, so they
+are root's, mode 640, and no other account can read them but the group
+that needs them: vscan for maia.conf and maiad.conf, and www, which
+PHP-FPM runs as, for config.php. An upgrade sets them so on a host
+installed earlier (docs/upgrade.txt).
 
 
 Accounts
@@ -162,12 +158,15 @@ the other platforms), and PHP 8.3's PHP-FPM runs its pages, on
 127.0.0.1:9000. The installer:
 
 - puts freebsd/etc/php.conf in /usr/local/etc/apache24/Includes, which
-  sends .php pages to PHP-FPM;
-- adds four lines near the top of /usr/local/etc/apache24/httpd.conf,
-  marked maia_config, that load mod_proxy and mod_proxy_fcgi, and makes
-  index.php a directory index there;
-- copies /usr/local/etc/php.ini-production to /usr/local/etc/php.ini,
-  replacing a php.ini that is there.
+  httpd.conf reads: it sends .php pages to PHP-FPM, loads mod_proxy and
+  mod_proxy_fcgi unless httpd.conf loads them already, and makes index.php
+  the index page of Maia's folder. httpd.conf itself is not changed;
+- copies /usr/local/etc/php.ini-production to /usr/local/etc/php.ini when
+  there is no php.ini. A php.ini that is there is kept.
+
+A host installed earlier has four lines near the top of httpd.conf, marked
+maia_config, that load the two modules, and index.php as the index page of
+every site; the upgrade leaves them as they are.
 
 
 Upgrading from the FreeBSD package

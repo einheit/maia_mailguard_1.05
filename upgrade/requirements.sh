@@ -50,7 +50,9 @@ packages_find() {
         # end of the command substitution)
         _id=$( . /etc/os-release; echo "$ID" )
         _ver=$( . /etc/os-release; echo "$VERSION_ID" )
-        if [ "$_id" = arch ]; then pk_name=arch; else pk_name="$_id-${_ver%%.*}"; fi
+        # as ./install looks: an installer for every release (arch.sh,
+        # fedora.sh), else one for this release (debian-13.sh)
+        if [ -f "linux/packages/$_id.sh" ]; then pk_name=$_id; else pk_name="$_id-${_ver%%.*}"; fi
     fi
     if [ -n "$pk_name" ] && [ -f "linux/packages/$pk_name.sh" ]; then
         . "./linux/packages/$pk_name.sh"

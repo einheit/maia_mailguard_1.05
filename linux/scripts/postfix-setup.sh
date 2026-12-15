@@ -1,7 +1,26 @@
 #!/bin/bash
+#
+# postfix-setup.sh: Postfix set up for Maia, from installer.tmpl. It hands
+# mail to maiad on 127.0.0.1:10024 (content_filter) and takes it back on
+# 127.0.0.1:10025 (linux/etc/master.cf-append).
+#
+#   postfix-setup.sh --web-only
+#
+# for a host that has the web interface alone (installers/
+# debian-13-web-only.sh): no maiad is there to hand mail to, so there is no
+# content_filter, and Postfix listens on this host only, for the mail it
+# sends. The web interface sends its own mail through 127.0.0.1:10025 (its
+# smtp_server and smtp_port), which is kept.
+
+web_only=0
+[ "${1:-}" = --web-only ] && web_only=1
 
 echo
-echo "setting up postfix for maia spam/virus filtering"
+if [ $web_only = 1 ]; then
+  echo "setting up postfix to send the web interface's mail"
+else
+  echo "setting up postfix for maia spam/virus filtering"
+fi
 echo
 
 OS='linux'
@@ -15,8 +34,13 @@ if [ $has_pf_cfg == '0' ]; then
     cat ${OS}/etc/master.cf-append >> /etc/postfix/master.cf
 fi
 
-postconf -e inet_interfaces=all
-postconf -e content_filter=maia:[127.0.0.1]:10024
+if [ $web_only = 1 ]; then
+  postconf -e inet_interfaces=loopback-only
+  postconf -X content_filter
+else
+  postconf -e inet_interfaces=all
+  postconf -e content_filter=maia:[127.0.0.1]:10024
+fi
 
 # need to add headers to the emails from maia
 # due to failure of pear mail to add message-id

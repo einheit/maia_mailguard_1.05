@@ -200,10 +200,12 @@ if [ "$OS" = freebsd ] || [ "$OS" = openbsd ] || [ "$OS" = netbsd ]; then
     owner_of() { stat -f '%u:%g' "$1"; }
     mode_of()  { stat -f '%Lp' "$1"; }
     user_of()  { stat -f '%Su' "$1"; }
+    group_of() { stat -f '%Sg' "$1"; }
 else
     owner_of() { stat -c '%u:%g' "$1"; }
     mode_of()  { stat -c '%a' "$1"; }
     user_of()  { stat -c '%U' "$1"; }
+    group_of() { stat -c '%G' "$1"; }
 fi
 sha256_of() {
     if command -v sha256sum >/dev/null 2>&1; then
@@ -441,6 +443,49 @@ config() {
     cmp -s "$tmp/config" "$2" || pkgnew "$tmp/config" "$2"
 }
 
+# The configuration files hold the database password. The installers before
+# 1.0.6 copied them with root's umask, so every account could read them; they
+# install them root's now, readable by the group that needs them, mode 640.
+# others_read FILE: every account can read FILE.
+others_read() {
+    [ -e "$1" ] || return 1
+    case "$(mode_of "$1")" in
+    *[4567]) return 0 ;;
+    esac
+    return 1
+}
+# web_group DIR: the group PHP reads the web interface in DIR as. PHP writes
+# to the folders it compiles the themes in, so it owns them (apache, http) or
+# is in their group (www-data, www): the web server group that is their group,
+# or their owner's.
+web_group() {
+    _c=$(ls -d "$1"/themes/*/compiled 2>/dev/null | head -n 1)
+    [ -n "$_c" ] || return 1
+    for _g in "$(group_of "$_c")" "$(id -gn "$(user_of "$_c")" 2>/dev/null)"; do
+        case " www-data apache http www nginx " in
+        *" $_g "*) echo "$_g"; return 0 ;;
+        esac
+    done
+    return 1
+}
+# tighten FILE GROUP: FILE, and its .pkgnew, made root:GROUP, mode 640, where
+# every account can read them; their owner and mode before go in modes.txt,
+# for rollback.sh
+count_tightened=0
+tighten() {
+    for _f in "$1" "$1.pkgnew"; do
+        others_read "$_f" || continue
+        make_backup
+        echo "$(mode_of "$_f") $(owner_of "$_f") $_f" >>"$backup/modes.txt"
+        if chown "root:$2" "$_f" && chmod 640 "$_f"; then
+            ok "$_f is root:$2, mode 640 now: every account here could read it"
+            count_tightened=$((count_tightened + 1))
+        else
+            warn "$_f could not be made root:$2, mode 640"
+        fi
+    done
+}
+
 # rollback_start: how rollback.sh starts what ran before the upgrade, and
 # sets it to start at boot as it was
 rollback_start() {
@@ -522,6 +567,10 @@ done <moved.txt
     mkdir -p "\$(dirname "\$f")"
     cp -Pp "files\$f" "\$f"
 done
+# the owner and mode of the configuration files the upgrade made 640
+[ -f modes.txt ] && while read -r m o f; do
+    [ -e "\$f" ] && chown "\$o" "\$f" && chmod "\$m" "\$f"
+done <modes.txt
 # the folders of what was copied whole, with their owner and mode, empty
 # ones too
 [ -f dirs.txt ] && while read -r d; do
@@ -1030,6 +1079,17 @@ elif [ -n "$conv_from" ] && [ -n "$web_hold" ]; then
 fi
 echo "  - configuration files are not changed: where this version's defaults differ,"
 echo "    its version goes beside them as <file>.pkgnew"
+loose=
+for f in "$conf_dir/maiad.conf" "$conf_dir/maia.conf" "${pkg_old_conf:-/nonexistent}/maiad.conf" \
+        "${pkg_old_conf:-/nonexistent}/maia.conf" "${lg_maiad_conf:-/nonexistent}" \
+        "${lg_maia_conf:-/nonexistent}" "$web_dir/config.php" "${conv_from:-/nonexistent}/config.php"; do
+    others_read "$f" && case " $loose " in *" $(basename "$f") "*) ;; *) loose="$loose $(basename "$f")" ;; esac
+done
+if [ -n "$loose" ]; then
+    echo "  - every account here can read$loose, though they hold the database"
+    echo "    password: they become root's, readable by the group that needs them"
+    echo "    (mode 640), as the installers install them now"
+fi
 echo "  - mail templates, themes, maiad's service file and Maia's SpamAssassin files are"
 echo "    replaced only where they are as Maia shipped them; changed ones are kept, with"
 echo "    this version beside them as .pkgnew"
@@ -1353,6 +1413,21 @@ if [ "$has_web" = 1 ]; then
     fi
 fi
 
+# the configuration files every account can read (see others_read)
+if [ -n "$daemon_user" ] && conf_group=$(id -gn "$daemon_user" 2>/dev/null); then
+    [ "$has_scanner" = 1 ] && tighten "$conf_dir/maiad.conf" "$conf_group"
+    [ "$has_scripts" = 1 ] && tighten "$conf_dir/maia.conf" "$conf_group"
+fi
+if [ "$has_web" = 1 ] && [ -f "$web_path/config.php" ]; then
+    if web_grp=$(web_group "$web_path"); then
+        tighten "$web_path/config.php" "$web_grp"
+    elif others_read "$web_path/config.php"; then
+        warn "every account here can read $web_path/config.php, which holds the database"
+        warn "password, and the group PHP reads it as was not found: chgrp it to that"
+        warn "group, and chmod it 640"
+    fi
+fi
+
 [ "$from_legacy" = 1 ] && legacy_service
 
 if [ "$has_scanner" = 1 ] && [ "$OS" = linux ] \
@@ -1459,6 +1534,25 @@ if [ -d "$conf_dir" ]; then
 fi
 
 # say_web_left: a web interface left as it is, and how it is finished later
+# filter_left: Postfix here still hands mail to maiad's port on this host,
+# which maiad does not serve: the web-only installer set it up so before
+# 1.0.6. Mail sent with sendmail (cron's, the system's) waits in Postfix's
+# queue. Said, not changed: Postfix is the host's.
+filter_left() {
+    [ "${role_scan:-0}" = 1 ] && return 0
+    command -v postconf >/dev/null 2>&1 || return 0
+    _cf=$(postconf -h content_filter 2>/dev/null)
+    case "$_cf" in
+    *"[127.0.0.1]:10024"*|*"[localhost]:10024"*|*"127.0.0.1:10024"*|*"localhost:10024"*) ;;
+    *) return 0 ;;
+    esac
+    echo
+    warn "Postfix here hands mail to maiad ($_cf), but maiad does not scan mail on"
+    warn "this host: what is sent with sendmail, such as cron's mail, waits in its queue."
+    echo "Where this host has the web interface alone, take the filter out (the web"
+    echo "interface sends its own mail through 127.0.0.1:10025, which is not filtered):"
+    echo "  postconf -X content_filter && postfix reload"
+}
 say_web_left() {
     if [ -n "$web_held" ]; then
         warn "The web interface in $web_held was left as it is: $web_hold."
@@ -1475,6 +1569,7 @@ stage "The upgrade is done"
 if [ "$backup_made" = 0 ]; then
     ok "nothing needed changing: this host already has this version"
     say_web_left
+    filter_left
     if [ -s "$tmp/pending" ]; then
         echo
         warn "These are still waiting for their .pkgnew to be merged in:"
@@ -1515,6 +1610,7 @@ if [ "$web_converted" = 1 ]; then
     echo "server's PHP may differ: its admin/configtest.php page shows what that PHP has."
 fi
 say_web_left
+filter_left
 [ "$enable_change" = enable ] && echo "maiad is set to start at boot now."
 [ "$enable_change" = disable ] && echo "maiad is no longer set to start at boot."
 if [ "$from_package" = 1 ]; then
@@ -1527,6 +1623,7 @@ if [ "$from_package" = 1 ]; then
     echo "Maia is updated from now on by running the installer of a newer source tree."
 fi
 echo "Replaced: $count_replaced files; new: $count_new (listed in $backup)."
+[ "$count_tightened" -gt 0 ] && echo "Made mode 640, as every account could read them: $count_tightened configuration files."
 if [ -s "$backup/packages-removed.txt" ]; then
     echo
     warn "pkg install removed these packages, which its dry run had not shown:"

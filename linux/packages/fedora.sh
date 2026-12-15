@@ -1,4 +1,4 @@
-# fedora-42.sh: the packages installers/fedora-42.sh installs, moved here from
+# fedora.sh: the packages installers/fedora.sh installs, moved here from
 # it so that upgrade/maia-upgrade.sh can install them too, when something
 # this version needs is missing on a host it upgrades. A link that is
 # there already is left as it is.
@@ -21,7 +21,8 @@ install_scanner_packages() {
   yum install -y perl-Archive-Zip
   yum install -y perl-BerkeleyDB
   yum install -y perl-Convert-UUlib
-  yum install -y perl-DBD-MySQL perl-DBD-Pg
+  # DBD::mysql: built from CPAN below, not Fedora's perl-DBD-MySQL
+  yum install -y perl-DBD-Pg
   yum install -y perl-Net-Server
   yum install -y perl-Net-DNS-Nameserver
   yum install -y perl-Text-CSV
@@ -50,6 +51,19 @@ install_scanner_packages() {
   cpanm IO::Socket::INET6
   cpanm IP::Country::Fast
   cpanm Crypt::Blowfish
+
+  # DBD::mysql, built against MariaDB Connector/C. Fedora's perl-DBD-MySQL
+  # (5.x) is built against MySQL's client library, which from MySQL 9
+  # (Fedora 45's default) can no longer log in to MariaDB with
+  # mysql_native_password, the way MariaDB's accounts log in: "Authentication
+  # plugin 'mysql_native_password' cannot be loaded". DBD::mysql 5.x builds
+  # only against MySQL's library, so it is 4.052, the last 4.x. Connector/C
+  # logs in to MySQL servers too (caching_sha2_password). It goes in
+  # /usr/local, which Perl reads before Fedora's own modules.
+  stage "Building DBD::mysql against MariaDB Connector/C"
+  yum install -y gcc make perl-devel mariadb-connector-c-devel
+  cpanm --notest --configure-args="--mysql_config=$(command -v mariadb_config)" \
+    DVEEDEN/DBD-mysql-4.052.tar.gz || warn "DBD::mysql could not be built: maiad can not reach MariaDB"
 }
 
 install_web_packages() {
