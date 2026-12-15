@@ -176,25 +176,13 @@ ln -s /usr/local/www/maia-mailguard /usr/local/www/apache24/data/
 #
 # set up apache & php for maia
 #
-# cp -a php.conf /usr/local/etc/apache24/Includes/
+# PHP through php-fpm, with the proxy modules it needs, and index.php as
+# the index page of Maia's folder: in Includes/, which httpd.conf reads, so
+# httpd.conf is not changed
+cp "$(dirname "$0")/../etc/php.conf" /usr/local/etc/apache24/Includes/php.conf
 
-# create php.conf for apache
-echo "<FilesMatch "\.php$">
-   SetHandler "proxy:fcgi://127.0.0.1:9000"
-</FilesMatch>
-" > /usr/local/etc/apache24/Includes/php.conf
-
-has_php_cfg=`grep "maia_config" /usr/local/etc/apache24/httpd.conf | wc -l`
-if [ $has_php_cfg == '0' ]; then
-  perl -pi -e 'print "# maia_config requires the following two lines:\n" if  $. == 66' /usr/local/etc/apache24/httpd.conf
-  perl -pi -e 'print "LoadModule proxy_module libexec/apache24/mod_proxy.so\n" if  $. == 67' /usr/local/etc/apache24/httpd.conf
-  perl -pi -e 'print "LoadModule proxy_fcgi_module libexec/apache24/mod_proxy_fcgi.so\n" if  $. == 68' /usr/local/etc/apache24/httpd.conf
-  perl -pi -e 'print "#\n" if  $. == 69' /usr/local/etc/apache24/httpd.conf
-  perl -pi -e s/'DirectoryIndex index.html'/'DirectoryIndex index.php index.html'/g /usr/local/etc/apache24/httpd.conf
-fi
-
-# use suitable php.ini 
-cp -a /usr/local/etc/php.ini-production /usr/local/etc/php.ini
+# PHP's settings: a php.ini that is there already is kept
+[ -f /usr/local/etc/php.ini ] || cp -a /usr/local/etc/php.ini-production /usr/local/etc/php.ini
 
 # make sure postfix is set up for maia
 has_pf_cfg=`grep "maia_config" /usr/local/etc/postfix/master.cf | wc -l`

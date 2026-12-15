@@ -184,19 +184,17 @@ ln -s /var/www/cache /usr/local/www/maia-mailguard/cache
 # point to the maia mailguard directory
 ln -s /usr/local/www/maia-mailguard /usr/local/www/apache24/data/
 
-# set up php-fpm handler
+# PHP through php-fpm, with the proxy modules it needs, and index.php as
+# the index page of Maia's folder: in Includes/, which httpd.conf reads, so
+# httpd.conf is not changed
 cp ${OS}/etc/php.conf /usr/local/etc/apache24/Includes
 
-has_php_cfg=`grep "maia_config" /usr/local/etc/apache24/httpd.conf | wc -l`
-if [ $has_php_cfg == '0' ]; then
-  perl -pi -e 'print "# maia_config requires the following two lines:\n" if  $. == 66' /usr/local/etc/apache24/httpd.conf
-  perl -pi -e 'print "LoadModule proxy_module libexec/apache24/mod_proxy.so\n" if  $. == 67' /usr/local/etc/apache24/httpd.conf
-  perl -pi -e 'print "LoadModule proxy_fcgi_module libexec/apache24/mod_proxy_fcgi.so\n" if  $. == 68' /usr/local/etc/apache24/httpd.conf
-  perl -pi -e 'print "#\n" if  $. == 69' /usr/local/etc/apache24/httpd.conf
-  perl -pi -e s/'DirectoryIndex index.html'/'DirectoryIndex index.php index.html'/g /usr/local/etc/apache24/httpd.conf
+# PHP's settings: a php.ini that is there already is kept
+if [ -f /usr/local/etc/php.ini ]; then
+  echo "keeping the /usr/local/etc/php.ini that is there"
+else
+  cp -a /usr/local/etc/php.ini-production /usr/local/etc/php.ini
 fi
-
-cp -a /usr/local/etc/php.ini-production /usr/local/etc/php.ini
 
 
 # enable the maia related services in /etc/rc.conf
