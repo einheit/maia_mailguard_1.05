@@ -92,3 +92,48 @@ upgrade_if_installed() {
     exit $?
   fi
 }
+
+# pear_shipped [-c PEAR] MODULE...: installs PEAR modules from the copies
+# in files/pear, without the network. PEAR is discontinued, and since
+# December 2026 pear.php.net is a static archive whose package lists and
+# uncompressed downloads fail; it is to close after 2027. A module given
+# with a version (Log-1.13.3) is the one shipped there. Modules installed
+# already are left as they are; those a module needs (Mail_mimeDecode
+# needs Mail_Mime, Numbers_Words Math_BigInteger, the Net_ modules
+# Net_Socket) are added. The files are unpacked here first, so that PEAR
+# needs no zlib in PHP (pkgsrc's PHP has none unless php83-zlib is added).
+# PEAR is the pear command, or the one -c names.
+pear_shipped() {
+  _pear=pear
+  if [ "$1" = -c ]; then _pear=$2; shift 2; fi
+  _want=
+  for _m in "$@"; do
+    _m=${_m%%-[0-9]*}
+    case "$_m" in
+    Mail_mimeDecode) _want="$_want Mail_Mime" ;;
+    Numbers_Words) _want="$_want Math_BigInteger" ;;
+    Net_SMTP|Net_IMAP|Net_POP3) _want="$_want Net_Socket" ;;
+    esac
+    _want="$_want $_m"
+  done
+  _tmp=$(mktemp -d /tmp/maia-pear.XXXXXX) || return 1
+  _files= _done= _rc=0
+  for _m in $_want; do
+    case " $_done " in *" $_m "*) continue ;; esac
+    _done="$_done $_m"
+    "$_pear" shell-test "$_m" >/dev/null 2>&1 && continue
+    _f=$(ls files/pear/"$_m"-[0-9]*.tgz 2>/dev/null | tail -n 1)
+    if [ -z "$_f" ]; then
+      warn "the PEAR module $_m is not in files/pear"
+      _rc=1
+      continue
+    fi
+    _t="$_tmp/$(basename "$_f" .tgz).tar"
+    gzip -dc "$_f" >"$_t" && _files="$_files $_t"
+  done
+  if [ -n "$_files" ]; then
+    "$_pear" install --offline $_files || _rc=1
+  fi
+  rm -rf "$_tmp"
+  return $_rc
+}

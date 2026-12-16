@@ -75,22 +75,9 @@ install_web_packages() {
 
   stage "Installing the PEAR modules"
 
-  pear channel-update pear.php.net
-
-  pear install Auth_SASL
-  pear install Log-1.13.3
-  pear install Mail_Mime
-  pear install Mail_mimeDecode
-  pear install Net_Socket
-  pear install Net_SMTP
-  pear install Pager
-  #pear install Image_Color
-  #pear install Image_Canvas-0.3.5
-  #pear install Image_Graph-0.8.0
-  pear install Net_POP3
-  pear install Net_IMAP
-  pear install Numbers_Roman
-  pear install Numbers_Words-0.18.2
+  # from files/pear, without the network: PEAR is discontinued and
+  # pear.php.net is a static archive (pear_shipped, in installer-lib.sh)
+  pear_shipped Auth_SASL Log-1.13.3 Mail_Mime Mail_mimeDecode Net_Socket Net_SMTP Pager Net_POP3 Net_IMAP Numbers_Roman Numbers_Words-0.18.2
   pear list
 
   # install html purifier separately -

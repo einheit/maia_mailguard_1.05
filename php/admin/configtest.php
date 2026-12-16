@@ -338,8 +338,8 @@ if (!($pear_dir = find_path($path_list, "PEAR"))) {
 if ($have_pear) {
     if (!in_array("mail_mime", $pear_list)) {
         $result = "Not installed.  This PHP extension is required to decode " .
-                  "MIME-structured e-mail.  Use <b>pear install Mail_Mime</b> to " .
-                  "install this.";
+                  "MIME-structured e-mail.  " .
+                  "Running Maia's upgrade (upgrade/maia-upgrade.sh) installs it from files/pear in Maia's source.";
         $status = ERROR;
     } else {
         $info = $pear_reg->packageInfo("Mail_Mime");
@@ -368,8 +368,8 @@ if ($have_pear) {
 if ($check_mime_decode) {
     if (!in_array("mail_mimedecode", $pear_list)) {
         $result = "Not installed.  This PHP extension is required to decode " .
-                  "MIME-structured e-mail.  Use <b>pear install Mail_mimeDecode</b> to " .
-                  "install this.  (Mail_mimeDecode was split from Mail_Mime at version 1.5.0)";
+                  "MIME-structured e-mail.  Running Maia's upgrade (upgrade/maia-upgrade.sh) installs it from files/pear in Maia's source. " .
+                  "(Mail_mimeDecode was split from Mail_Mime at version 1.5.0)";
         $status = ERROR;
     } else {
         $info = $pear_reg->packageInfo("Mail_mimeDecode");
@@ -396,8 +396,8 @@ function strip_tailing_slash($path)
 if ($have_pear) {
     if (!in_array("pager", $pear_list)) {
         $result = "Not installed.  This PHP extension is required in order to paginate " .
-                  "the list of mail items in the quarantines and the ham cache.  Use " .
-                  "<b>pear install Pager</b> to install this.";
+                  "the list of mail items in the quarantines and the ham cache.  " .
+                  "Running Maia's upgrade (upgrade/maia-upgrade.sh) installs it from files/pear in Maia's source.";
         $status = ERROR;
     } else {
         $pager_info = $pear_reg->packageInfo("Pager");
@@ -516,8 +516,8 @@ if ($have_pear) {
     // PEAR::Log
 if ($have_pear) {
     if (!in_array("log", $pear_list)) {
-        $result = "Needed for debugging and logging. Use <b>pear install Log</b> to install " .
-                  "this PHP extension.";
+        $result = "Needed for debugging and logging. " .
+                  "Running Maia's upgrade (upgrade/maia-upgrade.sh) installs it from files/pear in Maia's source.";
         $status = ERROR;
     } else {
         $log_info = $pear_reg->packageInfo("Log");

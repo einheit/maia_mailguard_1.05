@@ -99,7 +99,9 @@ ripole, rpm2cpio, 7-zip), Apache 2.4, PHP 8.3 with its extensions, most
 PEAR modules (php83-pear-*) and Smarty (smarty3-php83). The rest:
 
 - From CPAN, with cpanm: Net::LDAP::LDIF, which maiadbtool.pl needs.
-- From PEAR, with pear: Log.
+- From PEAR, as the copies shipped in files/pear (pear.php.net is only an
+  archive now; files/pear/README.txt), with pear install --offline: Log,
+  and what these need.
 - Mail_mimeDecode gets a fix for PHP 8
   (freebsd/scripts/fixup-Mail_mimeDecode.sh).
 - HTML Purifier 4.18.0, from files/ in the source tree.

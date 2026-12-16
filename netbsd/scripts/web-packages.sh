@@ -31,10 +31,11 @@ install_web_packages() {
     fail "PEAR's pear command is not here: the PEAR modules are not installed"
     return 1
   fi
-  "$pear_cmd" channel-update pear.php.net
-  "$pear_cmd" install Mail Mail_Mime Mail_mimeDecode Pager Net_Socket Net_SMTP \
-    Auth_SASL Log-1.13.3 Net_POP3 Net_IMAP Numbers_Roman Numbers_Words-0.18.2 \
-    Math_BigInteger
+  # from files/pear, without the network: PEAR is discontinued and
+  # pear.php.net is a static archive (pear_shipped, in installer-lib.sh)
+  pear_shipped -c "$pear_cmd" Mail Mail_Mime Mail_mimeDecode Pager Net_Socket \
+    Net_SMTP Auth_SASL Log-1.13.3 Net_POP3 Net_IMAP Numbers_Roman \
+    Numbers_Words-0.18.2 Math_BigInteger
   "$pear_cmd" list
   pear_dir=$("$pear_cmd" config-get php_dir 2>/dev/null)
   [ -d "$pear_dir" ] || pear_dir=/usr/pkg/lib/php/$php_version

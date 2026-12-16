@@ -105,9 +105,11 @@ Red Hat Enterprise Linux family. The rest:
     cpanm --notest --configure-args="--mysql_config=$(command -v mariadb_config)" \
       DVEEDEN/DBD-mysql-4.052.tar.gz
     systemctl restart maiad
-- From PEAR, with pear: Auth_SASL, Log, Mail_Mime, Mail_mimeDecode (with a
-  fix for PHP 8, from linux/scripts/fixup-Mail_mimeDecode.sh), Net_Socket,
-  Net_SMTP, Pager, Net_POP3, Net_IMAP, Numbers_Roman, Numbers_Words.
+- From PEAR, as the copies shipped in files/pear (pear.php.net is only an
+  archive now; files/pear/README.txt), with pear install --offline:
+  Auth_SASL, Log, Mail_Mime, Mail_mimeDecode (with a fix for PHP 8, from
+  linux/scripts/fixup-Mail_mimeDecode.sh), Net_Socket, Net_SMTP, Pager,
+  Net_POP3, Net_IMAP, Numbers_Roman, Numbers_Words, and what these need.
 - HTML Purifier 4.18.0, from files/ in the source tree.
 - mcrypt: there is no PHP mcrypt extension. phpseclib and its
   mcrypt_compat, fetched from GitHub (linux/scripts/supply-mcrypt.sh), go

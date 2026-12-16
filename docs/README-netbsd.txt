@@ -96,9 +96,11 @@ is checked afterwards, and for one that is missing the installer shows
 what pkg_add said. The rest:
 
 - Perl's MySQL driver, built from CPAN: see below.
-- From PEAR, with pear: Mail, Mail_Mime, Mail_mimeDecode (with a fix for
-  PHP 8), Pager, Net_Socket, Net_SMTP, Auth_SASL, Log, Net_POP3, Net_IMAP,
-  Numbers_Roman, Numbers_Words and Math_BigInteger.
+- From PEAR, as the copies shipped in files/pear (pear.php.net is only an
+  archive now; files/pear/README.txt), with pear install --offline: Mail,
+  Mail_Mime, Mail_mimeDecode (with a fix for PHP 8), Pager, Net_Socket,
+  Net_SMTP, Auth_SASL, Log, Net_POP3, Net_IMAP, Numbers_Roman,
+  Numbers_Words and Math_BigInteger, and what these need.
 - Smarty 3.1.34 and HTML Purifier 4.18.0, from files/ in the source tree.
 - mcrypt: pkgsrc has no PHP mcrypt extension. phpseclib and its
   mcrypt_compat, fetched from GitHub, go in PEAR's folder and take its

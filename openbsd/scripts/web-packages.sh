@@ -44,8 +44,9 @@ install_web_packages() {
   ok "the extensions are turned on: $php_extensions"
 
   stage "Installing the PEAR modules"
-  pear channel-update pear.php.net
-  pear install Mail Mail_Mime Mail_mimeDecode Pager Net_Socket Net_SMTP \
+  # from files/pear, without the network: PEAR is discontinued and
+  # pear.php.net is a static archive (pear_shipped, in installer-lib.sh)
+  pear_shipped Mail Mail_Mime Mail_mimeDecode Pager Net_Socket Net_SMTP \
     Auth_SASL Log-1.13.3 Net_POP3 Net_IMAP Numbers_Roman Numbers_Words-0.18.2 \
     Math_BigInteger
   pear list
