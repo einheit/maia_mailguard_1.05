@@ -48,22 +48,7 @@ To upgrade a host that has Maia 1.05 already, Maia 1.0.4 from the FreeBSD packag
 
 ---
 
-This repo was forked from the the technion/maia_mailguard repo
-
-The branch retains the goals of maia_mailguard_1.04a but adds compatibility with php 8.
-
-Compatibility with php 7 was tested and confirmed working with Debian 11.
-
 Maia is flexible and scalable. It can be deployed in a number of configurations - everything in a single container, VM or physical machine, or dividing it up into MTAs, maiad/spamassasin servers, clamav servers, database servers, and web servers.
-
-To get started, run "./install" and the script will try to detect the OS and run the installer for your system. 
-
-The install scripts are simple-minded sequences of shell commands which save time and effort, and they work fairly well. The installer could fail to detect a supported OS, which, in and of itself is not a show stopper, as the install scripts are merely a convenience. It's safe to say that some or all maia components should be able to run on any Unix-like OS.
-
-Contributed scripts for additional distros/platforms are welcome.
-
-POP3 and IMAP authentication ("pop3" and "imap" in config.php) have been tested and work in this fork under PHP 8. This replaces the remark in the older README below that authentication mechanisms other than "internal" are probably broken. IMAP authentication needs PEAR Net_IMAP 1.1.4 or later, which configtest.php checks for. The other methods (ldap, exchange, sql) have not been retested.
-
 
 -- 
 
