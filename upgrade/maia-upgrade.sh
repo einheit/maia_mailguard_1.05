@@ -127,6 +127,18 @@ netbsd)
     # pkgsrc's programs, Perl among them
     PATH=/usr/pkg/sbin:/usr/pkg/bin:$PATH
     export PATH
+    # Postfix: the one /etc/mailer.conf points the mail programs at, pkgsrc's
+    # (the installer's since 1.0.6) or NetBSD's own, in the base system
+    # (before). pkgsrc's comes first in PATH even where it is installed but
+    # not in use, so postconf and postfix are that one's, by its path.
+    case "$(awk '$1 == "sendmail" { print $2; exit }' /etc/mailer.conf 2>/dev/null)" in
+    /usr/pkg/*) pf_sbin=/usr/pkg/sbin ;;
+    *) pf_sbin=/usr/sbin ;;
+    esac
+    if [ -x "$pf_sbin/postconf" ]; then
+        postconf() { "$pf_sbin/postconf" "$@"; }
+        postfix() { "$pf_sbin/postfix" "$@"; }
+    fi
     ;;
 *)
     fail "no upgrade for $OS"
@@ -1583,7 +1595,7 @@ filter_left() {
     warn "this host: what is sent with sendmail, such as cron's mail, waits in its queue."
     echo "Where this host has the web interface alone, take the filter out (the web"
     echo "interface sends its own mail through 127.0.0.1:10025, which is not filtered):"
-    echo "  postconf -X content_filter && postfix reload"
+    echo "  ${pf_sbin:+$pf_sbin/}postconf -X content_filter && ${pf_sbin:+$pf_sbin/}postfix reload"
 }
 # clamd_socket_left: clamd's socket is in a group maiad does not keep, and
 # only that group may use it. maiad is started as root and keeps only the

@@ -16,10 +16,11 @@
 # working folders in /var/lib/maia, the home of the _maia account maiad
 # runs as. maiad and the scripts are the Linux copies, pointed at pkgsrc's
 # Perl, /usr/pkg/bin/perl, as they are installed (pkgsrc-perl.sh). The
-# packages are pkgsrc's binary packages, installed with pkgin. NetBSD's own
-# Postfix hands mail to maiad, clamd scans for viruses, and MariaDB holds the
-# database when it is installed here. The web interface is in /var/www/maia,
-# served by Apache with PHP 8.3's PHP-FPM.
+# packages are pkgsrc's binary packages, installed with pkgin. Postfix from
+# pkgsrc, which takes over from NetBSD's own, hands mail to maiad, clamd
+# scans for viruses, and MariaDB holds the database when it is installed
+# here. The web interface is in /var/www/maia, served by Apache with PHP
+# 8.3's PHP-FPM.
 
 if [ "$(uname)" != NetBSD ] || [ ! -f netbsd/scripts/installer-lib.sh ]; then
   echo "Run this installer on NetBSD, from the top of the Maia source tree." >&2
@@ -216,17 +217,48 @@ fi
 /var/lib/maia/scripts/load-sa-rules.pl || warn "load-sa-rules.pl could not load the rules into the database"
 
 stage "Setting up Postfix"
-# NetBSD's own Postfix, which /etc/mailer.conf points the mail programs at
-postconf -e inet_interfaces=all
-postconf -e "myhostname=$fqdn"
-postconf -e "mydomain=$domain"
-postconf -e "content_filter=maia:[127.0.0.1]:10024"
+# Postfix from pkgsrc, as on Maia's other platforms: the newest Postfix,
+# updated with pkgin. NetBSD's own Postfix, in the base
+# system, is there so that the system's mail works; it is stopped, and the
+# mail programs (/etc/mailer.conf) and /etc/rc.d/postfix are pointed at
+# pkgsrc's, as its package's notes say. The two share the queue,
+# /var/spool/postfix. pkgsrc's configuration is in /usr/pkg/etc/postfix:
+# what was set in /etc/postfix is not carried over.
+pkgin_all postfix || { fail "Postfix could not be installed from pkgsrc"; needs_attention; }
+pf_dir=/usr/pkg/etc/postfix
+pf_conf() { /usr/pkg/sbin/postconf -c "$pf_dir" "$@"; }
+if /usr/sbin/postfix status >/dev/null 2>&1; then
+  /usr/sbin/postfix stop >/dev/null 2>&1 && ok "NetBSD's own Postfix is stopped"
+fi
+# /etc/rc.d/postfix starts pkgsrc's: its settings in /etc/rc.conf.d/postfix
+install -d -o root -g wheel -m 755 /etc/rc.conf.d
+touch /etc/rc.conf.d/postfix
+for line in "postfix_command='/usr/pkg/sbin/postfix'" \
+            "required_files='$pf_dir/main.cf'" \
+            "postconf='/usr/pkg/sbin/postconf'"; do
+  grep -v "^${line%%=*}=" /etc/rc.conf.d/postfix >/etc/rc.conf.d/postfix.maia-new
+  echo "$line" >>/etc/rc.conf.d/postfix.maia-new
+  cat /etc/rc.conf.d/postfix.maia-new >/etc/rc.conf.d/postfix
+  rm -f /etc/rc.conf.d/postfix.maia-new
+done
+# the mail programs: sendmail, mailq, newaliases
+if ! grep -q '^sendmail[[:space:]][[:space:]]*/usr/pkg/sbin/sendmail' /etc/mailer.conf; then
+  [ -f /etc/mailer.conf ] && cp -p /etc/mailer.conf "/etc/mailer.conf-save-$$"
+  cat /usr/pkg/share/examples/postfix/mailer.conf >/etc/mailer.conf
+fi
+ok "pkgsrc's Postfix $(pf_conf -h mail_version) takes over from NetBSD's own"
+echo "Its configuration is in $pf_dir; what was set in /etc/postfix is not carried over."
+
+pf_conf -e inet_interfaces=all
+pf_conf -e "myhostname=$fqdn"
+pf_conf -e "mydomain=$domain"
+pf_conf -e "content_filter=maia:[127.0.0.1]:10024"
 # the web interface's mail (PEAR Mail) may come without a Message-ID
-postconf -e always_add_missing_headers=yes
-[ -n "$relay" ] && postconf -e "relayhost=$relay"
-if ! grep -q begin_maia_config /etc/postfix/master.cf; then
-  cp -p /etc/postfix/master.cf "/etc/postfix/master.cf-save-$$"
-  cat >>/etc/postfix/master.cf <<'MASTER'
+pf_conf -e always_add_missing_headers=yes
+[ -n "$relay" ] && pf_conf -e "relayhost=$relay"
+if ! grep -q begin_maia_config $pf_dir/master.cf; then
+  cp -p $pf_dir/master.cf "$pf_dir/master.cf-save-$$"
+  cat >>$pf_dir/master.cf <<'MASTER'
 #
 # begin_maia_config
 #
@@ -260,17 +292,25 @@ maia    unix    -       -       n       -       2       lmtp
 #
 MASTER
 fi
-# NetBSD's master.cf comes with its smtpd on port 25 commented out
-if ! grep -q '^smtp[[:space:]][[:space:]]*inet' /etc/postfix/master.cf; then
+# a master.cf may come with its smtpd on port 25 commented out
+if ! grep -q '^smtp[[:space:]][[:space:]]*inet' $pf_dir/master.cf; then
   awk '!done && /^#smtp[ \t]+inet[ \t]/ { sub(/^#/, ""); done = 1 } { print }' \
-    /etc/postfix/master.cf >/etc/postfix/master.cf.maia-new
-  grep -q '^smtp[[:space:]][[:space:]]*inet' /etc/postfix/master.cf.maia-new \
-    || echo 'smtp      inet  n       -       n       -       -       smtpd' >>/etc/postfix/master.cf.maia-new
-  cat /etc/postfix/master.cf.maia-new >/etc/postfix/master.cf
-  rm -f /etc/postfix/master.cf.maia-new
+    $pf_dir/master.cf >$pf_dir/master.cf.maia-new
+  grep -q '^smtp[[:space:]][[:space:]]*inet' $pf_dir/master.cf.maia-new \
+    || echo 'smtp      inet  n       -       n       -       -       smtpd' >>$pf_dir/master.cf.maia-new
+  cat $pf_dir/master.cf.maia-new >$pf_dir/master.cf
+  rm -f $pf_dir/master.cf.maia-new
   ok "Postfix's smtpd listens on port 25"
 fi
-newaliases
+/usr/pkg/bin/newaliases || warn "newaliases failed: $(pf_conf -h alias_database) may need a look"
+# what Postfix will run with
+cf=$(pf_conf -h content_filter)
+if [ "$cf" = "maia:[127.0.0.1]:10024" ]; then
+  ok "Postfix hands mail to maiad ($pf_dir/main.cf: content_filter = $cf)"
+else
+  fail "Postfix does not hand mail to maiad: content_filter is '$cf' in $pf_dir/main.cf"
+  needs_attention
+fi
 rc_conf postfix YES
 
 . ./netbsd/scripts/web-packages.sh
@@ -301,8 +341,18 @@ rc_script php_fpm83
 rc_script apache
 
 stage "Starting the services"
-/etc/rc.d/clamd restart || warn "clamd did not start: it needs ClamAV's signatures (freshclam)"
-/etc/rc.d/freshclamd restart
+# start, or restart if it runs: pkgsrc's clamd script, told to restart a
+# clamd that is not running, says so with a "kill" usage message
+if /etc/rc.d/clamd status >/dev/null 2>&1; then
+  /etc/rc.d/clamd restart
+else
+  /etc/rc.d/clamd start
+fi || warn "clamd did not start: it needs ClamAV's signatures (freshclam)"
+if /etc/rc.d/freshclamd status >/dev/null 2>&1; then
+  /etc/rc.d/freshclamd restart
+else
+  /etc/rc.d/freshclamd start
+fi
 /etc/rc.d/maiad restart || fail "maiad did not start: /var/log/maia/maiad.log may say why"
 /etc/rc.d/postfix restart || fail "Postfix did not start"
 /etc/rc.d/php_fpm83 restart || fail "PHP-FPM did not start"
