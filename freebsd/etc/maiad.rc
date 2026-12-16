@@ -29,11 +29,17 @@ procname=maiad
 
 start_precmd()
 {
-	for i in db tmp var virusmails; do
+	for i in db var virusmails; do
 		if [ ! -e /var/maiad/${i} ]; then
 			install -d -o vscan -g vscan -m 750 /var/maiad/${i}
 		fi
 	done
+	# what maiad unpacks is scanned there by clamd: in ClamAV's group
+	if [ ! -e /var/maiad/tmp ]; then
+		_group=vscan
+		pw groupshow clamav >/dev/null 2>&1 && _group=clamav
+		install -d -o vscan -g ${_group} -m 2775 /var/maiad/tmp
+	fi
 
 	for i in log run lock; do
 		if [ ! -e /var/${i}/maia ]; then

@@ -486,6 +486,35 @@ tighten() {
     done
 }
 
+# clamd_reach: on FreeBSD, maiad's work folder ($TEMPBASE) put in ClamAV's
+# group, where clamd's account cannot read it. FreeBSD gives a new folder its
+# parent's group, and maiad makes its folders readable by their group only,
+# so clamd reads what maiad unpacks there through that group. Installs before
+# 1.0.6 had the folder in maiad's own group, which clamd could not read:
+# every message was scanned by the backup scanner, clamscan, instead.
+clamd_reach() {
+    _cu=$(sed -n 's/^User[[:space:]]\{1,\}\([^[:space:]]*\).*/\1/p' /usr/local/etc/clamd.conf 2>/dev/null | tail -n 1)
+    [ -n "$_cu" ] || _cu=clamav
+    # no ClamAV here
+    id "$_cu" >/dev/null 2>&1 || return 0
+    _home=$(setting "$conf_dir/maiad.conf" MYHOME)
+    _tb=$(setting "$conf_dir/maiad.conf" TEMPBASE | sed "s|[$]MYHOME|$_home|")
+    [ -n "$_tb" ] || _tb=$_home/tmp
+    [ -d "$_tb" ] || return 0
+    _tg=$(group_of "$_tb")
+    # clamd's account can read it already
+    id -Gn "$_cu" | tr ' ' '\n' | grep -q -x "$_tg" && return 0
+    _cg=$(id -gn "$_cu")
+    make_backup
+    echo "$(mode_of "$_tb") $(owner_of "$_tb") $_tb" >>"$backup/modes.txt"
+    if chgrp "$_cg" "$_tb"; then
+        ok "$_tb is in the $_cg group now: clamd can read the mail maiad unpacks there"
+    else
+        warn "$_tb could not be put in the $_cg group: clamd cannot read the mail maiad"
+        warn "unpacks there, and every message is scanned by clamscan instead"
+    fi
+}
+
 # rollback_start: how rollback.sh starts what ran before the upgrade, and
 # sets it to start at boot as it was
 rollback_start() {
@@ -1428,6 +1457,9 @@ if [ "$has_web" = 1 ] && [ -f "$web_path/config.php" ]; then
     fi
 fi
 
+# maiad's work folder, where clamd cannot read it (FreeBSD; see clamd_reach)
+[ "$OS" = freebsd ] && [ "$has_scanner" = 1 ] && [ -f "$conf_dir/maiad.conf" ] && clamd_reach
+
 [ "$from_legacy" = 1 ] && legacy_service
 
 if [ "$has_scanner" = 1 ] && [ "$OS" = linux ] \
@@ -1553,6 +1585,38 @@ filter_left() {
     echo "interface sends its own mail through 127.0.0.1:10025, which is not filtered):"
     echo "  postconf -X content_filter && postfix reload"
 }
+# clamd_socket_left: clamd's socket is in a group maiad does not keep, and
+# only that group may use it. maiad is started as root and keeps only the
+# groups maiad.conf's $daemon_group names, so it cannot reach clamd, and
+# every message is scanned by the backup scanner, clamscan, instead. The
+# OpenBSD and NetBSD installers put the socket in ClamAV's group before
+# 1.0.6. Said, not changed: clamd.conf is ClamAV's.
+clamd_socket_left() {
+    [ "${has_scanner:-0}" = 1 ] || return 0
+    case "$OS" in
+    openbsd) _cc=/etc/clamd.conf; _restart="rcctl restart clamd" ;;
+    netbsd)  _cc=/usr/pkg/etc/clamd.conf; _restart="/etc/rc.d/clamd restart" ;;
+    *) return 0 ;;
+    esac
+    [ -f "$_cc" ] && [ -f "$conf_dir/maiad.conf" ] || return 0
+    _sg=$(sed -n 's/^LocalSocketGroup[[:space:]]\{1,\}\([^[:space:]]*\).*/\1/p' "$_cc" | tail -n 1)
+    _sm=$(sed -n 's/^LocalSocketMode[[:space:]]\{1,\}\([0-7]*\).*/\1/p' "$_cc" | tail -n 1)
+    [ -n "$_sg" ] && [ -n "$_sm" ] || return 0
+    # every account may use it
+    case "$_sm" in *[67]) return 0 ;; esac
+    _dg=$(setting "$conf_dir/maiad.conf" daemon_group)
+    for _g in $(echo "$_dg" | tr ',' ' '); do
+        [ "$_g" = "$_sg" ] && return 0
+    done
+    _g=$(echo "$_dg" | tr ',' ' ' | awk '{print $1}')
+    [ -n "$_g" ] || return 0
+    echo
+    warn "clamd's socket is in the $_sg group (LocalSocketGroup in $_cc), which maiad"
+    warn "does not keep: it runs in the $_dg group alone. It cannot reach clamd, and"
+    warn "every message is scanned by the backup scanner, clamscan, which is much slower."
+    echo "Put the socket in maiad's group:"
+    echo "  perl -pi -e 's/^LocalSocketGroup.*/LocalSocketGroup $_g/' $_cc && $_restart"
+}
 say_web_left() {
     if [ -n "$web_held" ]; then
         warn "The web interface in $web_held was left as it is: $web_hold."
@@ -1570,6 +1634,7 @@ if [ "$backup_made" = 0 ]; then
     ok "nothing needed changing: this host already has this version"
     say_web_left
     filter_left
+    clamd_socket_left
     if [ -s "$tmp/pending" ]; then
         echo
         warn "These are still waiting for their .pkgnew to be merged in:"
@@ -1611,6 +1676,7 @@ if [ "$web_converted" = 1 ]; then
 fi
 say_web_left
 filter_left
+clamd_socket_left
 [ "$enable_change" = enable ] && echo "maiad is set to start at boot now."
 [ "$enable_change" = disable ] && echo "maiad is no longer set to start at boot."
 if [ "$from_package" = 1 ]; then
