@@ -169,24 +169,39 @@ fetch_url() {
   fi
 }
 
-# git_installed: git, which Composer clones the PEAR modules with; installed
-# with this system's packages when it is not here
-git_installed() {
-  command -v git >/dev/null 2>&1 && return 0
-  case $(uname -s) in
-  FreeBSD) pkg install -y git-lite ;;
-  OpenBSD) pkg_add -I git ;;
-  NetBSD)  pkgin -y install git-base ;;
-  *)
-    if command -v apt-get >/dev/null 2>&1; then
-      apt-get install -y git
-    elif command -v dnf >/dev/null 2>&1; then
-      dnf install -y git
-    elif command -v pacman >/dev/null 2>&1; then
-      pacman -S --noconfirm --needed git
-    fi ;;
-  esac >/dev/null 2>&1
-  command -v git >/dev/null 2>&1
+# composer_tools_here: whether what Composer needs besides PHP's command line
+# is here: git, which it clones the PEAR modules with, and PHP's phar
+# extension (a package of its own on FreeBSD, php83-phar)
+composer_tools_here() {
+  command -v git >/dev/null 2>&1 || return 1
+  [ "$(uname -s)" = FreeBSD ] || return 0
+  ! command -v php >/dev/null 2>&1 || php -m 2>/dev/null | grep -q -i -x phar
+}
+
+# composer_tools: installs what composer_tools_here looks for with this
+# system's packages, when it is not here
+composer_tools() {
+  composer_tools_here && return 0
+  if ! command -v git >/dev/null 2>&1; then
+    case $(uname -s) in
+    FreeBSD) pkg install -y git-lite ;;
+    OpenBSD) pkg_add -I git ;;
+    NetBSD)  pkgin -y install git-base ;;
+    *)
+      if command -v apt-get >/dev/null 2>&1; then
+        apt-get install -y git
+      elif command -v dnf >/dev/null 2>&1; then
+        dnf install -y git
+      elif command -v pacman >/dev/null 2>&1; then
+        pacman -S --noconfirm --needed git
+      fi ;;
+    esac >/dev/null 2>&1
+  fi
+  if [ "$(uname -s)" = FreeBSD ] && command -v php >/dev/null 2>&1 \
+      && ! php -m 2>/dev/null | grep -q -i -x phar; then
+    pkg install -y "php$(php -r 'echo PHP_MAJOR_VERSION, PHP_MINOR_VERSION;')-phar" >/dev/null 2>&1
+  fi
+  composer_tools_here
 }
 
 # composer_current: whether $maia_vendor has the PEAR modules as
@@ -201,21 +216,22 @@ composer_current() {
 # with Composer, from files/composer/composer.lock, into $maia_vendor, with
 # PHP's command line (PHP, or else the first of php, php-8.3 and php83 that
 # is here). Each module is the Git commit the lock file names, cloned from
-# GitHub with git (installed when it is missing): github.com is the one site
-# it needs, not Packagist, nor pear.php.net. Composer, the release above,
-# comes from GitHub too, checked against its SHA-256. The modules are put
-# together in a folder of their own, and replace what is in $maia_vendor
-# only once they are complete. When it can not be done, it says why and
-# returns non-zero, and $maia_vendor is as it was. When they are there as
-# the lock file names them already (composer_current), nothing is done.
+# GitHub with git (installed when it is missing, composer_tools): github.com
+# is the one site it needs, not Packagist, nor pear.php.net. Composer, the
+# release above, comes from GitHub too, checked against its SHA-256. The
+# modules are put together in a folder of their own, and replace what is in
+# $maia_vendor only once they are complete. When it can not be done, it says
+# why and returns non-zero, and $maia_vendor is as it was. When they are
+# there as the lock file names them already (composer_current), nothing is
+# done.
 composer_modules() {
   if composer_current; then
     ok "the PEAR modules in $maia_vendor are as files/composer/composer.lock names them"
     composer_done=1
     return 0
   fi
-  if ! git_installed; then
-    warn "Composer needs git, which could not be installed"
+  if ! composer_tools; then
+    warn "Composer needs git and PHP's phar extension, which could not be installed"
     return 1
   fi
   _php=${1:-}

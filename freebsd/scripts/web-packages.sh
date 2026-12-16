@@ -19,7 +19,7 @@ install_web_packages() {
     php83-pear-Math_BigInteger php83-pear-Net_IMAP php83-pear-Net_POP3 \
     php83-pear-Net_SMTP php83-pear-Net_Socket php83-pear-Numbers_Roman \
     php83-pear-Numbers_Words php83-pear-Pager \
-    php83-pgsql php83-posix php83-session php83-simplexml php83-sockets \
+    php83-pgsql php83-phar php83-posix php83-session php83-simplexml php83-sockets \
     php83-sqlite3 php83-tokenizer php83-xml php83-zlib smarty3-php83
 
   # mcrypt, in a pkg call of its own: pkg installs nothing when one name of
