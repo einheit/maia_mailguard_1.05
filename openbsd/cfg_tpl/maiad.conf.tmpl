@@ -26,8 +26,13 @@ $daemon_user  = '_maia';
 
 # Maiad will run as group ($daemon_group)
 #   * Typically 'maia'; sometimes 'amavis' or 'vscan'
+#   * Several groups may be named, separated by spaces: maiad runs in the
+#       first, and keeps the others too. maiad is started as root and
+#       keeps only the groups named here, not the account's other groups.
+#   * _clamav is ClamAV's group: clamd's socket is in it (mode 660), and
+#       maiad needs it to reach clamd.
 
-$daemon_group = '_maia';
+$daemon_group = '_maia _clamav';
 
 
 # Maiad's home directory ($MYHOME)

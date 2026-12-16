@@ -1589,18 +1589,31 @@ filter_left() {
 # only that group may use it. maiad is started as root and keeps only the
 # groups maiad.conf's $daemon_group names, so it cannot reach clamd, and
 # every message is scanned by the backup scanner, clamscan, instead. The
-# OpenBSD and NetBSD installers put the socket in ClamAV's group before
-# 1.0.6. Said, not changed: clamd.conf is ClamAV's.
+# OpenBSD and NetBSD installers before 1.0.6 named _maia alone there. Some
+# also had clamd.conf give the socket to the _maia group, which clamd, as
+# it makes the socket as ClamAV's account, cannot do: it stays in ClamAV's
+# group. Said, not changed: maiad.conf is the site's, clamd.conf ClamAV's.
 clamd_socket_left() {
     [ "${has_scanner:-0}" = 1 ] || return 0
     case "$OS" in
-    openbsd) _cc=/etc/clamd.conf; _restart="rcctl restart clamd" ;;
-    netbsd)  _cc=/usr/pkg/etc/clamd.conf; _restart="/etc/rc.d/clamd restart" ;;
+    openbsd) _cc=/etc/clamd.conf; _cr="rcctl restart clamd"; _mr="rcctl restart maiad" ;;
+    netbsd)  _cc=/usr/pkg/etc/clamd.conf; _cr="/etc/rc.d/clamd restart"; _mr="/etc/rc.d/maiad restart" ;;
     *) return 0 ;;
     esac
     [ -f "$_cc" ] && [ -f "$conf_dir/maiad.conf" ] || return 0
-    _sg=$(sed -n 's/^LocalSocketGroup[[:space:]]\{1,\}\([^[:space:]]*\).*/\1/p' "$_cc" | tail -n 1)
+    _sock=$(sed -n 's/^LocalSocket[[:space:]]\{1,\}\([^[:space:]]*\).*/\1/p' "$_cc" | tail -n 1)
+    _csg=$(sed -n 's/^LocalSocketGroup[[:space:]]\{1,\}\([^[:space:]]*\).*/\1/p' "$_cc" | tail -n 1)
     _sm=$(sed -n 's/^LocalSocketMode[[:space:]]\{1,\}\([0-7]*\).*/\1/p' "$_cc" | tail -n 1)
+    # clamd's account's group: the one it can give the socket to
+    _cu=$(sed -n 's/^User[[:space:]]\{1,\}\([^[:space:]]*\).*/\1/p' "$_cc" | tail -n 1)
+    [ -n "$_cu" ] || { [ "$OS" = openbsd ] && _cu=_clamav || _cu=clamav; }
+    _cg=$(id -gn "$_cu" 2>/dev/null) || return 0
+    # the group and mode the socket has, or else will have
+    if [ -n "$_sock" ] && [ -S "$_sock" ]; then
+        _sg=$(group_of "$_sock"); _sm=$(mode_of "$_sock")
+    else
+        _sg=$_csg
+    fi
     [ -n "$_sg" ] && [ -n "$_sm" ] || return 0
     # every account may use it
     case "$_sm" in *[67]) return 0 ;; esac
@@ -1608,14 +1621,18 @@ clamd_socket_left() {
     for _g in $(echo "$_dg" | tr ',' ' '); do
         [ "$_g" = "$_sg" ] && return 0
     done
-    _g=$(echo "$_dg" | tr ',' ' ' | awk '{print $1}')
-    [ -n "$_g" ] || return 0
+    _first=$(echo "$_dg" | tr ',' ' ' | awk '{print $1}')
+    [ -n "$_first" ] || return 0
     echo
-    warn "clamd's socket is in the $_sg group (LocalSocketGroup in $_cc), which maiad"
-    warn "does not keep: it runs in the $_dg group alone. It cannot reach clamd, and"
-    warn "every message is scanned by the backup scanner, clamscan, which is much slower."
-    echo "Put the socket in maiad's group:"
-    echo "  perl -pi -e 's/^LocalSocketGroup.*/LocalSocketGroup $_g/' $_cc && $_restart"
+    warn "clamd's socket ($_sock) is in the $_sg group, which maiad does not keep: it"
+    warn "runs in the $_dg group alone. It cannot reach clamd, and every message is"
+    warn "scanned by the backup scanner, clamscan, which is much slower."
+    if [ "$_sg" != "$_cg" ] || [ "$_csg" != "$_cg" ]; then
+        echo "clamd makes the socket as $_cu, and can give it to the $_cg group alone:"
+        echo "  perl -pi -e 's/^LocalSocketGroup.*/LocalSocketGroup $_cg/' $_cc && $_cr"
+    fi
+    echo "Have maiad keep the $_cg group too (\$daemon_group in maiad.conf):"
+    echo "  perl -pi -e 's/^\\\$daemon_group\\s*=.*/\\\$daemon_group = \\x27$_first $_cg\\x27;/' $conf_dir/maiad.conf && $_mr"
 }
 say_web_left() {
     if [ -n "$web_held" ]; then
