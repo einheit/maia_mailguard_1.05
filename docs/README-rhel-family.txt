@@ -97,9 +97,11 @@ What neither has comes from elsewhere:
   Convert::TNEF, Convert::UUlib, Data::UUID, IO::Stringy, MIME::Parser,
   Template and Crypt::Blowfish; on the 10 releases also Digest::SHA1 and
   IO::Socket::INET6. make and gcc are installed for building them.
-- From PEAR, with pear: Auth_SASL, Log, Mail_Mime, Mail_mimeDecode (with a
-  fix for PHP 8, from linux/scripts/fixup-Mail_mimeDecode.sh), Net_Socket,
-  Net_SMTP, Pager, Net_POP3, Net_IMAP, Numbers_Roman, Numbers_Words.
+- From PEAR, as the copies shipped in files/pear (pear.php.net is only an
+  archive now; files/pear/README.txt), with pear install --offline:
+  Auth_SASL, Log, Mail_Mime, Mail_mimeDecode (with a fix for PHP 8, from
+  linux/scripts/fixup-Mail_mimeDecode.sh), Net_Socket, Net_SMTP, Pager,
+  Net_POP3, Net_IMAP, Numbers_Roman, Numbers_Words, and what these need.
 - Smarty 3: the php-Smarty package on the 9 releases. The 10 releases have
   none, so Smarty 3.1.34 from files/ in the source tree goes in
   /usr/share/php/Smarty.

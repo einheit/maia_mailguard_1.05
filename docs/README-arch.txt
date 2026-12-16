@@ -87,9 +87,11 @@ from the AUR. The rest:
   base-devel, make and gcc are installed for building them.
 - PEAR itself, which is not in Arch's repositories: its installer, from
   files/php-pear-arch.tar.gz in the source tree, puts it in
-  /usr/lib/php/pear. Then, with pear: Mail_mimeDecode (with a fix for PHP
-  8, from linux/scripts/fixup-Mail_mimeDecode.sh), Pager, Net_Socket,
-  Net_SMTP, Auth_SASL, Log, Net_POP3 and Net_IMAP.
+  /usr/lib/php/pear. Then, from the copies shipped in files/pear
+  (pear.php.net is only an archive now; files/pear/README.txt), with pear
+  install --offline: Mail_mimeDecode (with a fix for PHP 8, from
+  linux/scripts/fixup-Mail_mimeDecode.sh), Pager, Net_Socket, Net_SMTP,
+  Auth_SASL, Log, Net_POP3 and Net_IMAP, and what these need.
 - Smarty 3, which is only in the AUR: Smarty 3.1.34 from files/ goes in
   /usr/share/php/Smarty, and the installer sets $smarty_path in config.php
   to it (linux/scripts/arch-fix-smarty-path.sh takes the comment off
