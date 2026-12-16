@@ -18,8 +18,11 @@ fi
 # PEAR fixes
 echo "Downgrading pear-Log"
 pkg delete -y -f "php*-pear-Log"
-pear channel-update pear.php.net
-pear install Log-1.13.3
+# from files/pear in Maia's source, without the network: PEAR is
+# discontinued and pear.php.net is a static archive
+gzip -dc "$(dirname "$0")/../../files/pear/Log-1.13.3.tgz" >/tmp/Log-1.13.3.tar
+pear install --offline /tmp/Log-1.13.3.tar
+rm -f /tmp/Log-1.13.3.tar
 
 # Patch mimeDecode for PHP8+
 echo "Patching mimeDecode"

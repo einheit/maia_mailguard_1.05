@@ -32,8 +32,9 @@ install_web_packages() {
   [ -e /usr/local/share/php/Smarty ] || ln -s /usr/local/share/smarty3-php83/ /usr/local/share/php/Smarty
 
   # pear fixes -
-  pear channel-update pear.php.net
-  pear install Log-1.13.3
+  # from files/pear, without the network: PEAR is discontinued and
+  # pear.php.net is a static archive (pear_shipped, in installer-lib.sh)
+  pear_shipped Log-1.13.3
 
   fixup-Mail_mimeDecode.sh
   supply-mcrypt.sh /usr/local/share/pear
