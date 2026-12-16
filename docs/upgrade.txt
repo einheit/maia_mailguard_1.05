@@ -142,13 +142,15 @@ running here (Apache, nginx, lighttpd): a DocumentRoot, root or Alias that
 is the folder or a folder above it, or a link to the folder in one of them.
 cron is found in /etc/crontab, the cron.d folders, the users' crontabs and
 the scripts in /etc/cron.hourly, daily and weekly. mx is shown for
-information: the upgrade never changes Postfix. On a host that does not
-scan mail, where Postfix still hands mail to maiad on 127.0.0.1:10024 (a
-web-only host installed before this version, say), nothing listens there
-and the host's own mail waits in Postfix's queue: the upgrade says so at
-its end, with the command that takes the filter out. Nor does it install,
-upgrade or remove a database server: the database is named so that it is
-clear which one the host uses.
+information: the upgrade never changes Postfix. (On NetBSD it looks at the
+Postfix /etc/mailer.conf points the mail programs at: pkgsrc's, which the
+installer sets up since 1.0.6, or NetBSD's own, which it set up before.) On
+a host that does not scan mail, where Postfix still hands mail to maiad on
+127.0.0.1:10024 (a web-only host installed before this version, say),
+nothing listens there and the host's own mail waits in Postfix's queue: the
+upgrade says so at its end, with the command that takes the filter out. Nor
+does it install, upgrade or remove a database server: the database is named
+so that it is clear which one the host uses.
 
 A part of Maia that is here but not in use is dormant: a maiad that is not
 set to start and does not run, scripts cron does not run, a web folder no
