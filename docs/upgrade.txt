@@ -94,6 +94,16 @@ What it does
    can not be told, config.php is left as it is, and the upgrade says so.
    The owner and mode they had are in modes.txt in the backup folder.
 
+   On FreeBSD, maiad's work folder (/var/maiad/tmp) is put in clamd's
+   account's group, where that account can not read it: clamd reads the
+   mail maiad unpacks there through that group, and before 1.0.6 the
+   folder was in vscan's group, so every message went to the backup
+   scanner, clamscan, instead. Its owner and mode are kept in modes.txt
+   too. On OpenBSD and NetBSD the upgrade says so, at its end, when
+   clamd's socket is in a group maiad does not keep, with the command
+   that puts it in maiad's group; clamd.conf is ClamAV's, and is not
+   changed.
+
    The daemon account maiad.conf names, and its home, stay as they are.
 
 7. It starts maiad, if the host scans mail, and checks that it answers,
@@ -440,8 +450,9 @@ starts what ran before: maiad, or the old service of an install from before
 
 It also puts back a web interface from before 1.05 that the upgrade moved
 to the backup folder or upgraded (the old folder, or the old config.php),
-gives the configuration files it made mode 640 the owner and mode they
-had, and sets maiad to start at boot or not, as it was. The packages the upgrade
+gives the configuration files it made mode 640, and maiad's work folder
+on FreeBSD, the owner and mode they had, and sets maiad to start at boot
+or not, as it was. The packages the upgrade
 installed stay.
 
 When the upgrade stops before it is done, once it has changed something

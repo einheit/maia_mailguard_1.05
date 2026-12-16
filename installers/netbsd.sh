@@ -114,7 +114,11 @@ done
 install -d -o clamav -g clamav -m 775 /var/clamav
 conf_set /usr/pkg/etc/clamd.conf User clamav
 conf_set /usr/pkg/etc/clamd.conf LocalSocket /var/clamav/clamd.sock
-conf_set /usr/pkg/etc/clamd.conf LocalSocketGroup clamav
+# the socket belongs to the _maia group (made below, before clamd starts):
+# maiad is started as root and keeps only the groups maiad.conf's
+# $daemon_group names, not the _maia account's others, so a socket in the
+# clamav group would be out of its reach
+conf_set /usr/pkg/etc/clamd.conf LocalSocketGroup _maia
 conf_set /usr/pkg/etc/clamd.conf LocalSocketMode 660
 conf_set /usr/pkg/etc/clamd.conf FixStaleSocket yes
 if freshclam --quiet; then

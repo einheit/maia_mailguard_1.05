@@ -39,7 +39,8 @@ not the Linux one that the OpenBSD and NetBSD installs share:
                                              ...)
   /usr/local/share/maia-mailguard/templates  a link to the templates
   /var/maiad                                 the vscan account's home:
-    tmp/, db/                                maiad's working folders
+    tmp/, db/                                maiad's working folders; tmp/
+                                             is vscan:clamav (see below)
   /var/log/maia/maiad.log                    maiad's log
   /var/run/maia, /var/lock/maia              its pid and lock files; the rc
                                              script makes the folders
@@ -141,6 +142,13 @@ names it already; it keeps rc.conf as it was, as rc.conf-save-<number>:
   that it does not hold port 25.
 - clamd listens on /var/run/clamav/clamd.sock, the package's own setting,
   which maiad.conf names.
+- clamd reads the mail maiad unpacks in /var/maiad/tmp through that
+  folder's group, clamav: FreeBSD gives a new folder its parent's group,
+  and maiad makes its folders readable by their group only. Before
+  1.0.6 the folder was in vscan's group, clamd could not read the mail
+  ("File path check failure: Permission denied" in maiad's log), and
+  every message was scanned by the backup scanner, clamscan, which is
+  much slower. The upgrade puts the folder in the clamav group.
 - SpamAssassin's package comes without rules, and without them nothing
   is found to be spam. The installer runs sa-update, which keeps them in
   /var/db/spamassassin, and load-sa-rules.pl, which loads them into

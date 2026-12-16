@@ -94,6 +94,10 @@ chown root:wheel /usr/local/sbin/maiad
 
 chmod 2775 /var/maiad/tmp
 chown -R vscan:vscan /var/maiad
+# what maiad unpacks is scanned there by clamd, in ClamAV's group: FreeBSD
+# gives maiad's folders in it the clamav group, and maiad makes them
+# readable by their group
+chown vscan:clamav /var/maiad/tmp
 
 mkdir -p /usr/local/etc/maia-mailguard/
 # they hold the database password: root's, readable by the vscan account
