@@ -100,9 +100,11 @@ What it does
    folder was in vscan's group, so every message went to the backup
    scanner, clamscan, instead. Its owner and mode are kept in modes.txt
    too. On OpenBSD and NetBSD the upgrade says so, at its end, when
-   clamd's socket is in a group maiad does not keep, with the command
-   that puts it in maiad's group; clamd.conf is ClamAV's, and is not
-   changed.
+   clamd's socket is in a group maiad does not keep, with the commands
+   that have maiad keep ClamAV's group too ($daemon_group in maiad.conf),
+   and that give the socket back to ClamAV's group where clamd.conf asks
+   for another, which clamd can not do. Neither file is changed by the
+   upgrade: maiad.conf is the site's, and clamd.conf ClamAV's.
 
    The daemon account maiad.conf names, and its home, stay as they are.
 
