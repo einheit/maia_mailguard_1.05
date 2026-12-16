@@ -86,7 +86,9 @@ if (!defined($logger)) {
     if (!$debuglevel) { $debuglevel = LOG_ERR;
     }
 
-    $syslog = Log::singleton('error_log', PEAR_LOG_TYPE_SYSTEM, 'maia', '', $loglevel);
+    // its fourth argument, the handler's settings, is an array: Log 1.14
+    // and later refuse anything else
+    $syslog = Log::singleton('error_log', PEAR_LOG_TYPE_SYSTEM, 'maia', array(), $loglevel);
     if ($debug_popup) {
         $debugwindow = Log::singleton('win', 'MaiaErrors', 'maia', array('title' => 'Maia Debug Window'), $debuglevel);
     }
