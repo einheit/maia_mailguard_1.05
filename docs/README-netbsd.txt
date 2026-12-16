@@ -75,8 +75,10 @@ Accounts
 
   _maia     maiad and the scripts run as it; home /var/lib/maia, no login
             shell. Run a command as it with su -m _maia -c COMMAND
-  clamav    ClamAV's. /var/lib/maia/tmp, where maiad unpacks mail,
-            belongs to that group (mode 2775) so that clamd can read it.
+  clamav    ClamAV's. maiad keeps this group too ($daemon_group in
+            maiad.conf), to reach clamd's socket, and /var/lib/maia/tmp,
+            where maiad unpacks mail, belongs to it (mode 2775) so that
+            clamd can read it.
   www       Apache's and PHP-FPM's. The themes' compiled folders are
             _maia:www, the cache folder www:www, both 775.
 
@@ -165,13 +167,15 @@ After a pkgsrc upgrade of one of those packages, compare its script in
   127.0.0.1:10025, as on the other platforms (the maia_config lines in
   /etc/postfix/master.cf).
 - clamd listens on /var/clamav/clamd.sock, set in /usr/pkg/etc/clamd.conf,
-  in the _maia group, mode 660 (LocalSocketGroup, LocalSocketMode). maiad
-  is started as root, and keeps only the groups maiad.conf's
-  $daemon_group names: a socket in any other group, even one the _maia
-  account is in, is out of its reach, and every message is then scanned
-  by the backup scanner, clamscan, which is much slower. An install from
-  before 1.0.6 has the socket in the clamav group; the upgrade says so,
-  and gives the command that changes it.
+  in the clamav group, mode 660 (LocalSocketGroup, LocalSocketMode). maiad
+  is started as root and keeps only the groups maiad.conf's $daemon_group
+  names, so that names clamav as well as _maia: '_maia clamav'. A socket
+  in a group maiad does not keep is out of its reach, and every message is
+  then scanned by the backup scanner, clamscan, which is much slower.
+  clamd makes the socket as clamav, so it can not give it to the _maia
+  group. An install from before 1.0.6, or from 1.0.6's first installer,
+  has maiad keep _maia alone, and the latter asks clamd for the _maia
+  group; the upgrade says so, and gives the commands that set both right.
 - SpamAssassin is the package; sa-update keeps its rules in
   /var/spamassassin/<version>, which maia.conf names ($system_rules_dir),
   and the installer loads them into Maia's database with
