@@ -311,81 +311,107 @@ elseif ($have_psql) {
 
     print_row("PDO", $result, $status);
 
+    // PEAR and its modules. Each is there when the file Maia loads from it is
+    // found on PHP's include path as it is now (a Composer autoloader may have
+    // added to it), whoever installed it. Its version is Composer's, or else
+    // PEAR's registry's, when either knows it; modules installed by Composer,
+    // or unpacked by hand, are not in PEAR's registry, and PEAR's own
+    // PEAR/Config.php may not be there at all.
+
+// pear_module(FILE, NAME, COMPOSER): whether FILE is on the include path, and
+// the version of the module NAME, from the Composer packages COMPOSER names or
+// from PEAR's registry, or null when neither knows it.
+function pear_module($file, $name, $composer)
+{
+    static $registry = null;
+
+    if (!stream_resolve_include_path($file)) {
+        return array(false, null);
+    }
+    try {
+        if (class_exists('Composer\InstalledVersions')) {
+            foreach ($composer as $package) {
+                if (\Composer\InstalledVersions::isInstalled($package)) {
+                    $version = \Composer\InstalledVersions::getPrettyVersion($package);
+                    if ($version !== null && $version !== '') {
+                        return array(true, ltrim($version, 'vV'));
+                    }
+                }
+            }
+        }
+    } catch (Throwable $e) {
+    }
+    if ($registry === null) {
+        $registry = false;
+        if (stream_resolve_include_path("PEAR/Config.php")) {
+            try {
+                include_once "PEAR/Config.php";
+                if (class_exists('PEAR_Config', false)) {
+                    $config = new PEAR_Config();
+                    $reg = $config->getRegistry();
+                    if (is_object($reg)) {
+                        $registry = $reg;
+                    }
+                }
+            } catch (Throwable $e) {
+                $registry = false;
+            }
+        }
+    }
+    if ($registry) {
+        try {
+            $info = @$registry->packageInfo($name);
+            if (is_array($info) && isset($info["version"])) {
+                $version = is_array($info["version"]) ? $info["version"]["release"] : $info["version"];
+                if ($version !== null && $version !== '') {
+                    return array(true, $version);
+                }
+            }
+        } catch (Throwable $e) {
+        }
+    }
+    return array(true, null);
+}
+
+// pear_version_known(VERSION): whether VERSION is a version number to compare
+function pear_version_known($version)
+{
+    return $version !== null && preg_match('/^[0-9]/', $version);
+}
+
+// pear_installed(VERSION): what a row says of a module that is there
+function pear_installed($version)
+{
+    return $version !== null ? $version : "installed, version not known";
+}
+
+$pear_missing = " Running Maia's upgrade (upgrade/maia-upgrade.sh) installs it from files/pear in Maia's source.";
+
     // PEAR
-    $have_pear = false;
-if (!($pear_dir = find_path($path_list, "PEAR"))) {
-    $result = "Not installed.  The PEAR extension is required by several other " .
-           "PHP extensions that Maia needs.  See <a href=\"http://pear.php.net/\">this page</a> " .
-           "for more information about downloading and installing PEAR.";
+list($found, $version) = pear_module("PEAR.php", "PEAR", array("pear/pear-core-minimal", "pear/pear"));
+if (!$found) {
+    $result = "Not installed.  PEAR.php is required by the PEAR modules Maia uses." . $pear_missing;
     $status = ERROR;
 } else {
-    // include_once ("PEAR/Remote.php");      // PEAR::Remote
-    include_once "PEAR/Config.php";    // PEAR::Registry
-
-    $have_pear = true;
-    $pear = new PEAR_Config();
-    $pear_reg = $pear->getRegistry();
-    $pear_info = $pear_reg->packageInfo("PEAR");
-    $pear_list = $pear_reg->listPackages();
-    $pear_version = is_array($pear_info["version"])?$pear_info["version"]["release"]:$pear_info["version"];
-    $result = $pear_version;
+    $result = pear_installed($version);
     $status = OK;
 }
     print_row("PEAR", $result, $status);
 
-
-    // PEAR::Mail_Mime
-if ($have_pear) {
-    if (!in_array("mail_mime", $pear_list)) {
-        $result = "Not installed.  This PHP extension is required to decode " .
-                  "MIME-structured e-mail.  " .
-                  "Running Maia's upgrade (upgrade/maia-upgrade.sh) installs it from files/pear in Maia's source.";
-        $status = ERROR;
-    } else {
-        $info = $pear_reg->packageInfo("Mail_Mime");
-        $result = is_array($info["version"])?$info["version"]["release"]:$info["version"];
-        if (version_compare($result, "1.3.0") < 0) {
-            $version = $result;
-            $result = "Version $version installed.  Versions of Mail_Mime below 1.3.0  " .
-                    "are known to be buggy.  Use <b>pear upgrade Mail_Mime</b> to " .
-                    "upgrade to the latest version.";
-            $status = ERROR;
-        } elseif (version_compare($result, "1.5.0") < 0) {
-            $status = OK;
-            $check_mime_decode = false;
-        } else {
-            $check_mime_decode = true;
-            $status = OK;
-        }
-    }
+    // PEAR::Mail_mimeDecode
+list($found, $version) = pear_module("Mail/mimeDecode.php", "Mail_mimeDecode", array("pear/mail_mime-decode"));
+if (!$found) {
+    $result = "Not installed.  This PHP extension is required to decode " .
+              "MIME-structured e-mail." . $pear_missing;
+    $status = ERROR;
+} elseif (pear_version_known($version) && version_compare($version, "1.5.0") < 0) {
+    $result = "Version $version installed.  Mail_mimeDecode 1.5.0 or later is needed.";
+    $status = ERROR;
 } else {
-    $result = "Requires PEAR";
-    $status = WARN;
+    $result = pear_installed($version);
+    $status = OK;
 }
-    print_row("PEAR::Mail_Mime", $result, $status);
-
-    // PEAR::Mail_Mime
-if ($check_mime_decode) {
-    if (!in_array("mail_mimedecode", $pear_list)) {
-        $result = "Not installed.  This PHP extension is required to decode " .
-                  "MIME-structured e-mail.  Running Maia's upgrade (upgrade/maia-upgrade.sh) installs it from files/pear in Maia's source. " .
-                  "(Mail_mimeDecode was split from Mail_Mime at version 1.5.0)";
-        $status = ERROR;
-    } else {
-        $info = $pear_reg->packageInfo("Mail_mimeDecode");
-        $result = is_array($info["version"])?$info["version"]["release"]:$info["version"];
-        if (version_compare($result, "1.5.0") < 0) {
-            $version = $result;
-            $result = "Version $version installed.  Versions of Mail_Mime below 1.3.0  " .
-                    "are known to be buggy.  Use <b>pear upgrade Mail_Mime</b> to " .
-                    "upgrade to the latest version.";
-            $status = ERROR;
-        } else {
-            $status = OK;
-        }
-    }
-        print_row("PEAR::Mail_mimeDecode", $result, $status);
-}
+    print_row("PEAR::Mail_mimeDecode", $result, $status);
 
 function strip_tailing_slash($path)
 {
@@ -393,178 +419,100 @@ function strip_tailing_slash($path)
 }
 
     // PEAR::Pager
-if ($have_pear) {
-    if (!in_array("pager", $pear_list)) {
-        $result = "Not installed.  This PHP extension is required in order to paginate " .
-                  "the list of mail items in the quarantines and the ham cache.  " .
-                  "Running Maia's upgrade (upgrade/maia-upgrade.sh) installs it from files/pear in Maia's source.";
-        $status = ERROR;
-    } else {
-        $pager_info = $pear_reg->packageInfo("Pager");
-        $result = is_array($pager_info["version"])?$pager_info["version"]["release"]:$pager_info["version"];
-        $status = OK;
-    }
+list($found, $version) = pear_module("Pager/Pager.php", "Pager", array("pear/pager"));
+if (!$found) {
+    $result = "Not installed.  This PHP extension is required in order to paginate " .
+              "the list of mail items in the quarantines and the ham cache." . $pear_missing;
+    $status = ERROR;
 } else {
-    $result ="Requires PEAR";
-    $status = WARN;
+    $result = pear_installed($version);
+    $status = OK;
 }
     print_row("PEAR::Pager", $result, $status);
 
-
-      // PEAR::Net_Socket
-if ($have_pear) {
-    if (!in_array("net_socket", $pear_list)) {
-        $result = "Not installed.  This PHP extension is required for Net_SMTP to send mail when rescuing email";
-        $status = ERROR;
-    } else {
-        $info = $pear_reg->packageInfo("Net_Socket");
-        $result = is_array($info["version"])?$info["version"]["release"]:$info["version"];
-        $status = OK;
-    }
+    // PEAR::Net_Socket
+list($found, $version) = pear_module("Net/Socket.php", "Net_Socket", array("pear/net_socket"));
+if (!$found) {
+    $result = "Not installed.  This PHP extension is required for Net_SMTP to send mail when rescuing email." .
+              $pear_missing;
+    $status = ERROR;
 } else {
-    $result ="Requires PEAR";
-    $status = WARN;
+    $result = pear_installed($version);
+    $status = OK;
 }
     print_row("PEAR::Net_Socket", $result, $status);
 
-
     // PEAR::Net_SMTP
-if ($have_pear) {
-    if (!in_array("net_smtp", $pear_list)) {
-        $result = "Not installed.  This PHP extension is required to send mail when rescuing email";
-        $status = ERROR;
-    } else {
-        $info = $pear_reg->packageInfo("Net_SMTP");
-        $result = is_array($info["version"])?$info["version"]["release"]:$info["version"];
-        if (version_compare($result, "1.2.5") < 0) {
-            $version = $result;
-            $result = "Version $version installed.  Need at least 1.2.5";
-            $status = ERROR;
-        } else {
-            $status = OK;
-        }
-    }
+list($found, $version) = pear_module("Net/SMTP.php", "Net_SMTP", array("pear/net_smtp"));
+if (!$found) {
+    $result = "Not installed.  This PHP extension is required to send mail when rescuing email." .
+              $pear_missing;
+    $status = ERROR;
+} elseif (pear_version_known($version) && version_compare($version, "1.2.5") < 0) {
+    $result = "Version $version installed.  Need at least 1.2.5";
+    $status = ERROR;
 } else {
-    $result ="Requires PEAR";
-    $status = WARN;
+    $result = pear_installed($version);
+    $status = OK;
 }
     print_row("PEAR::Net_SMTP", $result, $status);
 
     // PEAR::Auth_SASL
-if ($have_pear) {
-    if (!in_array("auth_sasl", $pear_list)) {
-        $result = "Not installed.  This module is required by PEAR::Net_SMTP in " .
-                  "order to support the DIGEST-MD5 and CRAM-MD5 SMTP authentication methods.";
-        $status = ERROR;
-    } else {
-        $info = $pear_reg->packageInfo("Auth_SASL");
-        $result = is_array($info["version"])?$info["version"]["release"]:$info["version"];
-        $status = OK;
-    }
+list($found, $version) = pear_module("Auth/SASL.php", "Auth_SASL", array("pear/auth_sasl"));
+if (!$found) {
+    $result = "Not installed.  This module is required by PEAR::Net_SMTP in " .
+              "order to support the DIGEST-MD5 and CRAM-MD5 SMTP authentication methods." . $pear_missing;
+    $status = ERROR;
 } else {
-    $result ="Requires PEAR";
-    $status = WARN;
+    $result = pear_installed($version);
+    $status = OK;
 }
     print_row("PEAR::Auth_SASL", $result, $status);
 
     // PEAR::Net_IMAP
-if ($have_pear) {
-    if (!in_array("net_imap", $pear_list)) {
-        $result = "Not installed.  This PHP extension is required to authenticate maia against IMAP.";
-        $status = WARN;
-    } else {
-        $info = $pear_reg->packageInfo("Net_IMAP");
-        $result = is_array($info["version"])?$info["version"]["release"]:$info["version"];
-        if (PHP_MAJOR_VERSION >= 8 && version_compare($result, "1.1.4", "<")) {
-             // older releases only have PHP 4 style constructors, which PHP 8
-             // no longer runs: the object never connects to the server
-             $result = "Net_IMAP " . $result . " can not connect under PHP 8, so IMAP authentication fails. " .
-                       "Upgrade to 1.1.4 or later (pear upgrade Net_IMAP).";
-             $status = WARN;
-        } elseif ($result == "1.0.3" && $php_version >= "5.0.0") {
-             $result = "A bug exists in Net_IMAP 1.0.3 when run under PHP 5.";
-             $status = WARN;      
-        } elseif ($result == "1.1.1") {
-            $result = "A regression bug exists in Net_IMAP 1.1.1, possibly restricted to ssl on alternate ports; Reverting to 1.1.0 helps.";
-            $status = WARN;
-        } else {
-            $status = OK;
-        }
-    }
-} else {
-    $result ="Requires PEAR";
+list($found, $version) = pear_module("Net/IMAP.php", "Net_IMAP", array("pear/net_imap"));
+if (!$found) {
+    $result = "Not installed.  This PHP extension is required to authenticate maia against IMAP.";
     $status = WARN;
+} elseif (pear_version_known($version) && PHP_MAJOR_VERSION >= 8 && version_compare($version, "1.1.4", "<")) {
+    // older releases only have PHP 4 style constructors, which PHP 8
+    // no longer runs: the object never connects to the server
+    $result = "Net_IMAP " . $version . " can not connect under PHP 8, so IMAP authentication fails. " .
+              "Upgrade to 1.1.4 or later.";
+    $status = WARN;
+} elseif ($version === "1.0.3" && $php_version >= "5.0.0") {
+    $result = "A bug exists in Net_IMAP 1.0.3 when run under PHP 5.";
+    $status = WARN;
+} elseif ($version === "1.1.1") {
+    $result = "A regression bug exists in Net_IMAP 1.1.1, possibly restricted to ssl on alternate ports; Reverting to 1.1.0 helps.";
+    $status = WARN;
+} else {
+    $result = pear_installed($version);
+    $status = OK;
 }
     print_row("PEAR::Net_IMAP", $result, $status);
 
     // PEAR::Net_POP3
-if ($have_pear) {
-    if (!in_array("net_pop3", $pear_list)) {
-        $result = "Not installed.  This PHP extension is required to authenticate maia against POP3.";
-        $status = WARN;
-    } else {
-        $info = $pear_reg->packageInfo("Net_POP3");
-        $result = is_array($info["version"])?$info["version"]["release"]:$info["version"];
-        $status = OK;
-    }
-} else {
-    $result ="Requires PEAR";
+list($found, $version) = pear_module("Net/POP3.php", "Net_POP3", array("pear/net_pop3"));
+if (!$found) {
+    $result = "Not installed.  This PHP extension is required to authenticate maia against POP3.";
     $status = WARN;
+} else {
+    $result = pear_installed($version);
+    $status = OK;
 }
     print_row("PEAR::Net_POP3", $result, $status);
 
     // PEAR::Log
-if ($have_pear) {
-    if (!in_array("log", $pear_list)) {
-        $result = "Needed for debugging and logging. " .
-                  "Running Maia's upgrade (upgrade/maia-upgrade.sh) installs it from files/pear in Maia's source.";
-        $status = ERROR;
-    } else {
-        $log_info = $pear_reg->packageInfo("Log");
-        $result = is_array($log_info["version"])?$log_info["version"]["release"]:$log_info["version"];
-        $status = OK;
-    }
+list($found, $version) = pear_module("Log.php", "Log", array("pear/log"));
+if (!$found) {
+    $result = "Needed for debugging and logging." . $pear_missing;
+    $status = ERROR;
 } else {
-    $result = "Requires PEAR";
-    $status = WARN;
+    $result = pear_installed($version);
+    $status = OK;
 }
     print_row("PEAR::Log", $result, $status);
-
-/*
-    // PEAR::Numbers_Roman
-if ($have_pear) {
-    if (!in_array("numbers_roman", $pear_list)) {
-        $result = "Not installed.  Optional package, required only if you wish " .
-                  "to enable the graphical chart features.";
-        $status = WARN;
-    } else {
-        $info = $pear_reg->packageInfo("Numbers_Roman");
-        $result = is_array($info["version"])?$info["version"]["release"]:$info["version"];
-        $status = OK;
-    }
-} else {
-    $result ="Requires PEAR";
-    $status = WARN;
-}
-    print_row("PEAR::Numbers_Roman", $result, $status);
-
-    // PEAR::Numbers_Words
-if ($have_pear) {
-    if (!in_array("numbers_words", $pear_list)) {
-        $result = "Not installed.  Optional package, required only if you wish " .
-                  "to enable the graphical chart features.";
-        $status = WARN;
-    } else {
-        $info = $pear_reg->packageInfo("Numbers_Words");
-        $result = is_array($info["version"])?$info["version"]["release"]:$info["version"];
-        $status = OK;
-    }
-} else {
-    $result ="Requires PEAR";
-    $status = WARN;
-}
-    print_row("PEAR::Numbers_Words", $result, $status);
-*/
 
     // html purifier
 if (@include_once '/var/htmlpurifier/library/HTMLPurifier.auto.php') {
