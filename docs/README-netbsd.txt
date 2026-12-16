@@ -18,12 +18,14 @@ or, from the top of the source tree, as root:
 The installer asks a few questions, then puts everything on one machine:
 ClamAV, SpamAssassin, maiad and Maia's scripts, the web interface with
 Apache and PHP 8.3, and, when asked to, MariaDB with Maia's database, and
-sets up NetBSD's own Postfix to hand mail to maiad.
+Postfix from pkgsrc, which takes over from NetBSD's own and hands mail to
+maiad.
 
-What sets NetBSD apart: everything but Postfix comes from pkgsrc and
-lives under /usr/pkg; Perl is pkgsrc's, so maiad and the scripts are
-pointed at it as they are installed; and Perl's MySQL driver is built
-from CPAN, as pkgsrc's does not work with MariaDB.
+What sets NetBSD apart: everything comes from pkgsrc and lives under
+/usr/pkg, Postfix too, though NetBSD has a Postfix of its own; Perl is
+pkgsrc's, so maiad and the scripts are pointed at it as they are
+installed; and Perl's MySQL driver is built from CPAN, as pkgsrc's does
+not work with MariaDB.
 
 
 What goes where
@@ -149,7 +151,7 @@ pkgsrc leaves its rc.d scripts among its examples, in
 maiad's own:
 
   maiad=YES        /etc/rc.d/maiad start|stop|status
-  postfix=YES
+  postfix=YES      NetBSD's own script, starting pkgsrc's Postfix (below)
   clamd=YES
   freshclamd=YES   keeps ClamAV's signatures up to date
   apache=YES       the web interface
@@ -159,13 +161,31 @@ maiad's own:
 After a pkgsrc upgrade of one of those packages, compare its script in
 /usr/pkg/share/examples/rc.d with the copy in /etc/rc.d.
 
-- Postfix is NetBSD's own, in the base system, with its configuration in
-  /etc/postfix; /etc/mailer.conf points the mail programs at it. Its
-  master.cf comes with the smtpd on port 25 commented out, so a fresh
-  NetBSD takes no mail from the network: the installer turns it on.
+- Postfix is pkgsrc's, with its configuration in /usr/pkg/etc/postfix,
+  as Postfix comes from packages on Maia's other platforms: the newest
+  Postfix, updated with pkgin. NetBSD's own, in the base system, is there
+  so that a system's mail works; the installer stops it and points the
+  mail programs at pkgsrc's in /etc/mailer.conf (the old file is kept as
+  /etc/mailer.conf-save-NNNN), and has NetBSD's /etc/rc.d/postfix start
+  pkgsrc's, with the three lines its package's notes give, in
+  /etc/rc.conf.d/postfix:
+
+    postfix_command='/usr/pkg/sbin/postfix'
+    required_files='/usr/pkg/etc/postfix/main.cf'
+    postconf='/usr/pkg/sbin/postconf'
+
+  The two share the queue, /var/spool/postfix. What was set in
+  /etc/postfix is not carried over: set it again in /usr/pkg/etc/postfix.
   Postfix hands mail to maiad on 127.0.0.1:10024 and takes it back on
   127.0.0.1:10025, as on the other platforms (the maia_config lines in
-  /etc/postfix/master.cf).
+  /usr/pkg/etc/postfix/master.cf). Mind that /usr/pkg/sbin comes first in
+  root's PATH: postconf and postfix there are pkgsrc's.
+
+  An install from before 1.0.6 set up NetBSD's own Postfix, in
+  /etc/postfix, and the upgrade leaves it so: it looks at the Postfix
+  /etc/mailer.conf names. Installing pkgsrc's Postfix by hand without
+  the steps above leaves NetBSD's own running, and postconf, from
+  /usr/pkg/sbin, then changes a main.cf that is not in use.
 - clamd listens on /var/clamav/clamd.sock, set in /usr/pkg/etc/clamd.conf,
   in the clamav group, mode 660 (LocalSocketGroup, LocalSocketMode). maiad
   is started as root and keeps only the groups maiad.conf's $daemon_group
