@@ -170,12 +170,23 @@ fetch_url() {
 }
 
 # composer_tools_here: whether what Composer needs besides PHP's command line
-# is here: git, which it clones the PEAR modules with, and PHP's phar
-# extension (a package of its own on FreeBSD, php83-phar)
+# is here: git, which it clones the PEAR modules with, and PHP's phar and
+# filter extensions (packages of their own on FreeBSD, php83-phar and
+# php83-filter; the other systems' PHP has them)
 composer_tools_here() {
   command -v git >/dev/null 2>&1 || return 1
-  [ "$(uname -s)" = FreeBSD ] || return 0
-  ! command -v php >/dev/null 2>&1 || php -m 2>/dev/null | grep -q -i -x phar
+  [ "$(uname -s)" = FreeBSD ] && command -v php >/dev/null 2>&1 || return 0
+  [ -z "$(composer_php_missing)" ]
+}
+
+# composer_php_missing: the FreeBSD packages of PHP's extensions Composer
+# needs that are not installed
+composer_php_missing() {
+  _have=$(php -m 2>/dev/null | tr 'A-Z' 'a-z')
+  _pv=$(php -r 'echo PHP_MAJOR_VERSION, PHP_MINOR_VERSION;' 2>/dev/null)
+  for _e in phar filter; do
+    echo "$_have" | grep -q -x "$_e" || echo "php$_pv-$_e"
+  done
 }
 
 # composer_tools: installs what composer_tools_here looks for with this
@@ -197,9 +208,10 @@ composer_tools() {
       fi ;;
     esac >/dev/null 2>&1
   fi
-  if [ "$(uname -s)" = FreeBSD ] && command -v php >/dev/null 2>&1 \
-      && ! php -m 2>/dev/null | grep -q -i -x phar; then
-    pkg install -y "php$(php -r 'echo PHP_MAJOR_VERSION, PHP_MINOR_VERSION;')-phar" >/dev/null 2>&1
+  if [ "$(uname -s)" = FreeBSD ] && command -v php >/dev/null 2>&1; then
+    _missing=$(composer_php_missing)
+    # shellcheck disable=SC2086
+    [ -z "$_missing" ] || pkg install -y $_missing >/dev/null 2>&1
   fi
   composer_tools_here
 }
@@ -231,7 +243,7 @@ composer_modules() {
     return 0
   fi
   if ! composer_tools; then
-    warn "Composer needs git and PHP's phar extension, which could not be installed"
+    warn "Composer needs git, and PHP's phar and filter extensions, which could not be installed"
     return 1
   fi
   _php=${1:-}

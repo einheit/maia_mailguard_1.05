@@ -12,7 +12,7 @@
 
 install_web_packages() {
   stage "Installing the PHP modules"
-  pkg install -y php83 php83-bcmath php83-ctype php83-gd php83-iconv \
+  pkg install -y php83 php83-bcmath php83-ctype php83-filter php83-gd php83-iconv \
     php83-imap php83-mbstring php83-mysqli php83-pdo php83-pdo_mysql \
     php83-pdo_pgsql php83-pdo_sqlite php83-pear php83-pear-Auth_SASL \
     php83-pear-Mail php83-pear-Mail_Mime php83-pear-Mail_mimeDecode \

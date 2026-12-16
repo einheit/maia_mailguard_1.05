@@ -1093,7 +1093,7 @@ fi
 if [ "$web_check" = 1 ] && [ -z "$web_hold" ] && ! composer_current; then
     echo "  - the PEAR modules the web interface loads are installed with Composer, from"
     echo "    files/composer/composer.lock and github.com, in $maia_vendor"
-    composer_tools_here || echo "    (what Composer needs, git and PHP's phar extension, is installed for it)"
+    composer_tools_here || echo "    (what Composer needs, git and PHP's phar and filter extensions, is installed for it)"
 fi
 if [ -n "$conv_from" ] && [ -z "$web_hold" ]; then
     if [ "$from_package" = 1 ]; then
