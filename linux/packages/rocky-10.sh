@@ -83,16 +83,15 @@ install_web_packages() {
 
   stage "Installing the PEAR modules"
 
-  # from files/pear, without the network: PEAR is discontinued and
-  # pear.php.net is a static archive (pear_shipped, in installer-lib.sh)
-  pear_shipped Auth_SASL Log-1.13.3 Mail_Mime Mail_mimeDecode Net_Socket Net_SMTP Pager Net_POP3 Net_IMAP Numbers_Roman Numbers_Words-0.18.2
-  pear list
+  # with Composer, from files/composer/composer.lock; when that can not be
+  # done, from files/pear, without the network (pear_modules, in
+  # installer-lib.sh)
+  pear_modules Auth_SASL Log-1.13.3 Mail_Mime Mail_mimeDecode Net_Socket Net_SMTP Pager Net_POP3 Net_IMAP Numbers_Roman Numbers_Words-0.18.2
 
   # install html purifier separately -
   tar -C /var -xvf files/htmlpurifier-4.18.0.tar.gz
   [ -e /var/htmlpurifier ] || ln -s /var/htmlpurifier-4.18.0 /var/htmlpurifier
 
-  stage "Fixing up Mail_mimeDecode"
-  ${OS}/scripts/fixup-Mail_mimeDecode.sh /usr/share/pear/Mail
+  stage "Supplying mcrypt"
   supply-mcrypt.sh /usr/share/pear
 }

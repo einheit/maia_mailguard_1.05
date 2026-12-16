@@ -31,26 +31,14 @@ install_web_packages() {
     fail "PEAR's pear command is not here: the PEAR modules are not installed"
     return 1
   fi
-  # from files/pear, without the network: PEAR is discontinued and
-  # pear.php.net is a static archive (pear_shipped, in installer-lib.sh)
-  pear_shipped -c "$pear_cmd" Mail Mail_Mime Mail_mimeDecode Pager Net_Socket \
+  # with Composer, from files/composer/composer.lock, into
+  # /var/lib/maia/vendor; when that can not be done, from files/pear,
+  # without the network (pear_modules, in installer-lib.sh)
+  pear_modules -c "$pear_cmd" Mail Mail_Mime Mail_mimeDecode Pager Net_Socket \
     Net_SMTP Auth_SASL Log-1.13.3 Net_POP3 Net_IMAP Numbers_Roman \
     Numbers_Words-0.18.2 Math_BigInteger
-  "$pear_cmd" list
   pear_dir=$("$pear_cmd" config-get php_dir 2>/dev/null)
   [ -d "$pear_dir" ] || pear_dir=/usr/pkg/lib/php/$php_version
-  # Mail_mimeDecode as PHP 8 needs it (as linux/scripts/fixup-Mail_mimeDecode.sh)
-  if ftp -V -o /tmp/mimeDecode-fix.tar.gz \
-        https://github.com/jdimeglio/mimeDecode-fix-PHP8/archive/HEAD.tar.gz \
-      && tar -C /tmp -xzf /tmp/mimeDecode-fix.tar.gz; then
-    [ -f "$pear_dir/Mail/mimeDecode.php-orig" ] \
-      || cp -p "$pear_dir/Mail/mimeDecode.php" "$pear_dir/Mail/mimeDecode.php-orig"
-    cp /tmp/mimeDecode-fix-PHP8-*/mimeDecode.php "$pear_dir/Mail/"
-    ok "Mail_mimeDecode has its fix for PHP 8"
-  else
-    warn "Mail_mimeDecode's fix for PHP 8 could not be fetched"
-  fi
-  rm -rf /tmp/mimeDecode-fix.tar.gz /tmp/mimeDecode-fix-PHP8-*
 
   stage "Installing Smarty, HTML Purifier and mcrypt_compat"
   # Smarty 3, from files/, where PHP's include path finds it

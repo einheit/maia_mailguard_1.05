@@ -54,7 +54,9 @@ account it runs as.
   /var/www/cache                    HTML Purifier's cache
   /var/htmlpurifier                 HTML Purifier (a link to
                                     /var/htmlpurifier-4.18.0)
-  /usr/pkg/lib/php/8.3              the PEAR modules, Smarty 3, and
+  /var/lib/maia/vendor              the PEAR modules, installed with
+                                    Composer (composer.lock beside it)
+  /usr/pkg/lib/php/8.3              PEAR's folder, Smarty 3, and
                                     phpseclib with its mcrypt_compat
                                     ("pear config-get php_dir" says where)
   /usr/pkg/etc/spamassassin         SpamAssassin's configuration, with
@@ -96,11 +98,17 @@ is checked afterwards, and for one that is missing the installer shows
 what pkg_add said. The rest:
 
 - Perl's MySQL driver, built from CPAN: see below.
-- From PEAR, as the copies shipped in files/pear (pear.php.net is only an
-  archive now; files/pear/README.txt), with pear install --offline: Mail,
-  Mail_Mime, Mail_mimeDecode (with a fix for PHP 8), Pager, Net_Socket,
-  Net_SMTP, Auth_SASL, Log, Net_POP3, Net_IMAP, Numbers_Roman,
-  Numbers_Words and Math_BigInteger, and what these need.
+- The PEAR modules the web interface loads, with Composer, from
+  files/composer/composer.lock (files/composer/README.txt), in
+  /var/lib/maia/vendor: Mail_mimeDecode (Maia's own copy, fixed for PHP 8),
+  Pager, Net_Socket, Net_SMTP, Auth_SASL, Log, Net_POP3 and Net_IMAP, and
+  what these need. Composer and the modules come from github.com, and git is
+  installed for it. Should that fail, they come from the copies shipped in
+  files/pear instead (pear.php.net is only an archive now;
+  files/pear/README.txt), with pear install --offline: Mail, Mail_Mime,
+  Mail_mimeDecode, Pager, Net_Socket, Net_SMTP, Auth_SASL, Log, Net_POP3,
+  Net_IMAP, Numbers_Roman, Numbers_Words and Math_BigInteger, and what these
+  need, with Maia's copy of Mail_mimeDecode.
 - Smarty 3.1.34 and HTML Purifier 4.18.0, from files/ in the source tree.
 - mcrypt: pkgsrc has no PHP mcrypt extension. phpseclib and its
   mcrypt_compat, fetched from GitHub, go in PEAR's folder and take its

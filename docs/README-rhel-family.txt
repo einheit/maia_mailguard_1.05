@@ -49,7 +49,9 @@ What goes where
   /var/www/cache                    HTML Purifier's cache
   /var/htmlpurifier                 HTML Purifier (a link to
                                     /var/htmlpurifier-4.18.0)
-  /usr/share/pear                   the PEAR modules, and phpseclib with
+  /usr/share/maia/vendor            the PEAR modules, installed with
+                                    Composer (composer.lock beside it)
+  /usr/share/pear                   PEAR's folder, and phpseclib with
                                     its mcrypt_compat
   /usr/share/php/Smarty             Smarty 3
   /etc/mail/spamassassin            SpamAssassin's configuration, with
@@ -97,11 +99,17 @@ What neither has comes from elsewhere:
   Convert::TNEF, Convert::UUlib, Data::UUID, IO::Stringy, MIME::Parser,
   Template and Crypt::Blowfish; on the 10 releases also Digest::SHA1 and
   IO::Socket::INET6. make and gcc are installed for building them.
-- From PEAR, as the copies shipped in files/pear (pear.php.net is only an
-  archive now; files/pear/README.txt), with pear install --offline:
-  Auth_SASL, Log, Mail_Mime, Mail_mimeDecode (with a fix for PHP 8, from
-  linux/scripts/fixup-Mail_mimeDecode.sh), Net_Socket, Net_SMTP, Pager,
-  Net_POP3, Net_IMAP, Numbers_Roman, Numbers_Words, and what these need.
+- The PEAR modules the web interface loads, with Composer, from
+  files/composer/composer.lock (files/composer/README.txt), in
+  /usr/share/maia/vendor: Mail_mimeDecode (Maia's own copy, fixed for PHP
+  8), Pager, Net_Socket, Net_SMTP, Auth_SASL, Log, Net_POP3 and Net_IMAP,
+  and what these need. Composer and the modules come from github.com, and
+  git is installed for it. Should that fail, they come from the copies
+  shipped in files/pear instead (pear.php.net is only an archive now;
+  files/pear/README.txt), with pear install --offline: Auth_SASL, Log,
+  Mail_Mime, Mail_mimeDecode, Net_Socket, Net_SMTP, Pager, Net_POP3,
+  Net_IMAP, Numbers_Roman, Numbers_Words, and what these need, with Maia's
+  copy of Mail_mimeDecode.
 - Smarty 3: the php-Smarty package on the 9 releases. The 10 releases have
   none, so Smarty 3.1.34 from files/ in the source tree goes in
   /usr/share/php/Smarty.

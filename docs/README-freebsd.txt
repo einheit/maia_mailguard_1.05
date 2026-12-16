@@ -55,7 +55,10 @@ not the Linux one that the OpenBSD and NetBSD installs share:
                                              interface's folder
   /var/htmlpurifier                          HTML Purifier (a link to
                                              /var/htmlpurifier-4.18.0)
-  /usr/local/share/pear                      the PEAR modules, and
+  /usr/local/share/maia-mailguard/vendor     the PEAR modules, installed
+                                             with Composer (composer.lock
+                                             beside it)
+  /usr/local/share/pear                      FreeBSD's PEAR modules, and
                                              phpseclib with its
                                              mcrypt_compat
   /usr/local/share/php/Smarty                Smarty 3: a link to the
@@ -99,11 +102,16 @@ ripole, rpm2cpio, 7-zip), Apache 2.4, PHP 8.3 with its extensions, most
 PEAR modules (php83-pear-*) and Smarty (smarty3-php83). The rest:
 
 - From CPAN, with cpanm: Net::LDAP::LDIF, which maiadbtool.pl needs.
-- From PEAR, as the copies shipped in files/pear (pear.php.net is only an
-  archive now; files/pear/README.txt), with pear install --offline: Log,
-  and what these need.
-- Mail_mimeDecode gets a fix for PHP 8
-  (freebsd/scripts/fixup-Mail_mimeDecode.sh).
+- The PEAR modules the web interface loads, with Composer, from
+  files/composer/composer.lock (files/composer/README.txt), in
+  /usr/local/share/maia-mailguard/vendor: Mail_mimeDecode (Maia's own copy,
+  fixed for PHP 8), Pager, Net_Socket, Net_SMTP, Auth_SASL, Log, Net_POP3
+  and Net_IMAP, and what these need. Composer and the modules come from
+  github.com, and git-lite is installed for it. FreeBSD's packages of the
+  PEAR modules are there too, with Log from the copies shipped in files/pear
+  (pear.php.net is only an archive now; files/pear/README.txt), installed
+  with pear install --offline, and Maia's copy of Mail_mimeDecode: the web
+  interface uses them should Composer fail.
 - HTML Purifier 4.18.0, from files/ in the source tree.
 - mcrypt: the php83-mcrypt or php83-pecl-mcrypt package where there is
   one, and phpseclib with its mcrypt_compat, fetched from GitHub

@@ -101,6 +101,9 @@ if ($urladdr[strlen($urladdr) - 1] === '/') {
       unset($tempPath1, $tempPath2, $tempPath3, $urladdr);
       /*  Now ABSPATH and URLADDR are set.  */
 
+     // the PEAR modules, where Composer installed them (autoload.php),
+     // before Log.php and config.php
+     require_once dirname(__FILE__) . '/autoload.php';
      ini_set('include_path', ini_get('include_path').':./libs:');  
      require_once 'Log.php';
      require_once "config.php";

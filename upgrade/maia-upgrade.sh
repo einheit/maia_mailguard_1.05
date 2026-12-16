@@ -1090,6 +1090,11 @@ if [ "$has_web" = 1 ] && [ -n "$web_hold" ]; then
 elif [ "$has_web" = 1 ]; then
     echo "  - the web interface's code in $web_dir is replaced$( [ "$role_web" = 0 ] && echo ' (dormant)')"
 fi
+if [ "$web_check" = 1 ] && [ -z "$web_hold" ] && ! composer_current; then
+    echo "  - the PEAR modules the web interface loads are installed with Composer, from"
+    echo "    files/composer/composer.lock and github.com, in $maia_vendor"
+    command -v git >/dev/null 2>&1 || echo "    (git is installed for it)"
+fi
 if [ -n "$conv_from" ] && [ -z "$web_hold" ]; then
     if [ "$from_package" = 1 ]; then
         echo "  - its web interface is upgraded: this version goes in $web_dir, with a"
@@ -1193,6 +1198,20 @@ if [ "$need_web" = 1 ]; then
     pkg_after
     [ "$from_package" = 1 ] || nothing="Maia is as it was; the packages installed stay"
     web_restart
+fi
+
+# The PEAR modules the web interface loads, with Composer, from this
+# version's files/composer/composer.lock (install_web_packages, above, has
+# installed them when it ran). When that can not be done, the modules PHP
+# has already are used, as before.
+if [ "$web_check" = 1 ] && [ -z "$web_hold" ] && [ "${composer_done:-0}" != 1 ] && ! composer_current; then
+    stage "Installing the PEAR modules with Composer"
+    if ! command -v git >/dev/null 2>&1; then
+        pkg_guard git_installed
+        git_installed
+        pkg_after
+    fi
+    composer_modules || composer_fallback "the PEAR modules PHP has already are used, as before"
 fi
 
 # The web interface is checked again with what was installed; one from

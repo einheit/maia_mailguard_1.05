@@ -3,9 +3,12 @@ The PEAR modules Maia's web interface uses
 
 PEAR is discontinued: since December 2026, pear.php.net is a static
 archive, its package lists and its uncompressed downloads fail, and it is
-to close after 2027. So Maia's installers and its upgrade install these
-modules from the files here, without the network (pear_shipped, in each
-platform's scripts/installer-lib.sh), with "pear install --offline".
+to close after 2027. Maia's installers and its upgrade install the PEAR
+modules with Composer (files/composer/README.txt). When Composer can not,
+they install them from the files here instead, without the network
+(pear_modules and pear_shipped, in each platform's scripts/installer-lib.sh),
+with "pear install --offline"; Mail_mimeDecode then gets Maia's copy of it
+fixed for PHP 8, from files/composer/mail-mimedecode.
 
 Each file is the release as pear.php.net served it (pear.php.net/get/
 NAME-VERSION.tgz), unchanged, downloaded on 2026-12-16 twice, along two

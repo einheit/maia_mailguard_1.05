@@ -41,7 +41,9 @@ What goes where
   /var/www/cache                    HTML Purifier's cache
   /var/htmlpurifier                 HTML Purifier (a link to
                                     /var/htmlpurifier-4.18.0)
-  /usr/share/php                    the PEAR modules, and Smarty: a link
+  /usr/share/maia/vendor            the PEAR modules, installed with
+                                    Composer (composer.lock beside it)
+  /usr/share/php                    PEAR's folder, and Smarty: a link
                                     Smarty to the smarty3 package's folder
   /etc/mail/spamassassin            SpamAssassin's configuration (Ubuntu's
                                     link to /etc/spamassassin), with Maia's
@@ -75,12 +77,17 @@ its universe component, which a standard install has enabled, except:
 - From CPAN, with cpanm (in /usr/local/share/perl): Digest::SHA1,
   IP::Country::Fast, LWP, Net::LDAP::LDIF and Crypt::Blowfish. make, gcc
   and patch are installed for building them.
-- From PEAR, as the copies shipped in files/pear (pear.php.net is only an
-  archive now; files/pear/README.txt), with pear install --offline:
-  Mail_mimeDecode (with a fix for PHP 8, from
-  linux/scripts/fixup-Mail_mimeDecode.sh), Pager, Net_Socket, Net_SMTP,
-  Auth_SASL, Log, Net_POP3, Net_IMAP, Numbers_Roman, Numbers_Words, and
-  what these need.
+- The PEAR modules the web interface loads, with Composer, from
+  files/composer/composer.lock (files/composer/README.txt), in
+  /usr/share/maia/vendor: Mail_mimeDecode (Maia's own copy, fixed for PHP
+  8), Pager, Net_Socket, Net_SMTP, Auth_SASL, Log, Net_POP3 and Net_IMAP,
+  and what these need. Composer and the modules come from github.com, and
+  git is installed for it. Should that fail, they come from the copies
+  shipped in files/pear instead (pear.php.net is only an archive now;
+  files/pear/README.txt), with pear install --offline: Mail_mimeDecode,
+  Pager, Net_Socket, Net_SMTP, Auth_SASL, Log, Net_POP3, Net_IMAP,
+  Numbers_Roman, Numbers_Words, and what these need, with Maia's copy of
+  Mail_mimeDecode.
 - HTML Purifier 4.18.0, from files/ in the source tree.
 
 No other repository is added. mcrypt, which the web interface needs only

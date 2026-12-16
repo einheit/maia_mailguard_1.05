@@ -50,7 +50,9 @@ What goes where
   /var/htmlpurifier                 HTML Purifier (a link to
                                     /var/htmlpurifier-4.18.0)
   /usr/share/php/Smarty             Smarty 3
-  /usr/lib/php/pear                 the PEAR modules
+  /usr/share/maia/vendor            the PEAR modules, installed with
+                                    Composer (composer.lock beside it)
+  /usr/lib/php/pear                 PEAR's folder
   /etc/mail/spamassassin            SpamAssassin's configuration, with
                                     Maia's clamav.cf and sanesecurity.cf
 
@@ -87,11 +89,17 @@ from the AUR. The rest:
   base-devel, make and gcc are installed for building them.
 - PEAR itself, which is not in Arch's repositories: its installer, from
   files/php-pear-arch.tar.gz in the source tree, puts it in
-  /usr/lib/php/pear. Then, from the copies shipped in files/pear
-  (pear.php.net is only an archive now; files/pear/README.txt), with pear
-  install --offline: Mail_mimeDecode (with a fix for PHP 8, from
-  linux/scripts/fixup-Mail_mimeDecode.sh), Pager, Net_Socket, Net_SMTP,
-  Auth_SASL, Log, Net_POP3 and Net_IMAP, and what these need.
+  /usr/lib/php/pear.
+- The PEAR modules the web interface loads, with Composer, from
+  files/composer/composer.lock (files/composer/README.txt), in
+  /usr/share/maia/vendor: Mail_mimeDecode (Maia's own copy, fixed for PHP
+  8), Pager, Net_Socket, Net_SMTP, Auth_SASL, Log, Net_POP3 and Net_IMAP,
+  and what these need. Composer and the modules come from github.com, and
+  git is installed for it. Should that fail, they come from the copies
+  shipped in files/pear instead (pear.php.net is only an archive now;
+  files/pear/README.txt), with pear install --offline: Mail_mimeDecode,
+  Pager, Net_Socket, Net_SMTP, Auth_SASL, Log, Net_POP3 and Net_IMAP, and
+  what these need, with Maia's copy of Mail_mimeDecode.
 - Smarty 3, which is only in the AUR: Smarty 3.1.34 from files/ goes in
   /usr/share/php/Smarty, and the installer sets $smarty_path in config.php
   to it (linux/scripts/arch-fix-smarty-path.sh takes the comment off
