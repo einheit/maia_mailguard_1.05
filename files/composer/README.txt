@@ -77,14 +77,17 @@ constructor, login() and disconnect(). PEAR's Net_IMAP releases are not
 used any more: 1.1.3 and earlier can not connect under PHP 8, and 1.1.4 can
 hang when a STARTTLS handshake fails. net-imap/Net/IMAP.php is Maia's own
 IMAP client, with just that, needing PEAR.php alone. It connects with TLS
-from the start (ssl:// on port 993) or with STARTTLS, checks the server's
-certificate, sends no password over a connection that is not encrypted,
-and gives up after a time; its header lists the optional settings in
-config.php it reads. It comes from the Maia Docker images
-(github.com/tognet/maiamailguard-docker, web/Net_IMAP.php at commit
-b018b7f865255371e2cd9f447bfade57c39f584f):
-
-  SHA-256 ff7012d59f5d5a9ccdfd2eaf0363d08183f24c3c1bbe58dce345c3e933d95e81
+from the start (ssl:// on port 993) or with STARTTLS when the server offers
+it, and sends the password unencrypted when the server does not, as PEAR's
+did, unless config.php's $auth_imap_allow_plaintext is false. It checks the
+server's certificate, except for a server on this host (localhost,
+127.0.0.0/8, ::1), unless $auth_imap_tls_verify says otherwise, and gives
+up after a time; its header lists the settings in config.php it reads. It
+comes from the Maia Docker images (github.com/tognet/maiamailguard-docker,
+web/Net_IMAP.php at commit b018b7f865255371e2cd9f447bfade57c39f584f,
+SHA-256 ff7012d59f5d5a9ccdfd2eaf0363d08183f24c3c1bbe58dce345c3e933d95e81),
+which refuses both unless told otherwise; Maia's copy has PEAR Net_IMAP's
+defaults there instead.
 
 When the installers fall back to files/pear, they put Maia's copies of
 Mail_mimeDecode and of the IMAP client in PEAR's folder (maia_copies, in

@@ -1618,12 +1618,12 @@ filter_left() {
 }
 # imap_left: the web interface checks logins against an IMAP server
 # ($auth_method "imap" in config.php), now with Maia's own IMAP client
-# (files/composer/net-imap), which sends no password over a connection that
-# is not encrypted, unless config.php allows it, and checks the server's
-# certificate. It connects to the server as a login would, and asks with no
-# user name, so no password is sent: when it can not get that far, every
-# IMAP login would fail too, and why is said. Said, not changed: config.php
-# is the site's.
+# (files/composer/net-imap). It connects to the server as a login would, and
+# asks with no user name, so no password is sent: when it can not get that
+# far (the server can not be reached, its certificate is not accepted, or
+# config.php refuses a connection that is not encrypted), every IMAP login
+# would fail too, and why is said. Said, not changed: config.php is the
+# site's.
 imap_left() {
     [ "${has_web:-0}" = 1 ] && [ -f "${web_path:-$web_dir}/config.php" ] || return 0
     [ "$(setting "${web_path:-$web_dir}/config.php" auth_method)" = imap ] || return 0
@@ -1643,12 +1643,12 @@ imap_left() {
     [ $? = 1 ] || return 0
     echo
     warn "The web interface checks logins against IMAP with Maia's own IMAP client now,"
-    warn "which sends no password unencrypted and checks the server's certificate. It"
-    warn "can not log in to the IMAP server config.php names, so every IMAP login fails:"
+    warn "and it can not log in to the IMAP server config.php names, so every IMAP"
+    warn "login fails:"
     echo "$_why" | sed -n 's/^.*Maia IMAP authentication/  Maia IMAP authentication/p' | head -n 3
     echo "Set it right in config.php (its IMAP section, in $cfg_tpl/config.php.tmpl, has"
-    echo "the settings: ssl:// on port 993, \$auth_imap_tls_ca_file, \$auth_imap_allow_plaintext"
-    echo "and the rest; docs/upgrade.txt)."
+    echo "the settings: \$auth_imap_tls_ca_file, \$auth_imap_tls_peer_name and the rest;"
+    echo "docs/upgrade.txt)."
 }
 # clamd_socket_left: clamd's socket is in a group maiad does not keep, and
 # only that group may use it. maiad is started as root and keeps only the

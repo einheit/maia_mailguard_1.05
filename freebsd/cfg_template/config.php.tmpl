@@ -240,21 +240,23 @@
     //   $auth_imap_port = 993;
     // The connection is then encrypted before anything is sent.
     //
-    // On port 143 without "ssl://" the connection is encrypted with
-    // STARTTLS. A server that does not offer STARTTLS is sent no password,
-    // and every login fails, unless $auth_imap_allow_plaintext (below)
-    // allows it: for a server on this host, or on a network you trust.
+    // On port 143 without "ssl://" the connection is encrypted (STARTTLS)
+    // if the server offers it. If it does not, the password is sent
+    // unencrypted: for a server on this host, or on a network you trust.
+    // $auth_imap_allow_plaintext = false refuses that instead.
     //
-    // Either way the server's certificate has to be valid for the hostname
-    // given here, or logins fail. Optional settings:
+    // An encrypted connection needs the server's certificate to be valid
+    // for the hostname given here, or logins fail; for a server on this
+    // host (localhost, 127.0.0.1, ::1) any certificate is accepted.
+    // Optional settings:
     //   $auth_imap_tls_ca_file = "/etc/ssl/mail-ca.pem";
     //       the CA, or the self-signed certificate, to trust
     //   $auth_imap_tls_peer_name = "mail.example.com";
     //       the name in the certificate, where it is not the hostname
     //   $auth_imap_tls_verify = false;
-    //       no certificate checks at all
-    //   $auth_imap_allow_plaintext = true;
-    //       logins over a connection that is not encrypted
+    //       no certificate checks (true: checks for this host's server too)
+    //   $auth_imap_allow_plaintext = false;
+    //       no login over a connection that is not encrypted
     //   $auth_imap_timeout = 30;
     //       seconds to wait for the server (30 when not set)
     // Why a login could not be checked goes to PHP's error log.

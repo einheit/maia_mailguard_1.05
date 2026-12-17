@@ -4,7 +4,7 @@
         "Read more about it at https://getcomposer.org/doc/01-basic-usage.md#installing-dependencies",
         "This file is @generated automatically"
     ],
-    "content-hash": "563f137a586f3daf4f2eb09cc798e525",
+    "content-hash": "32c66d00bd902b77d65c724def1205f3",
     "packages": [
         {
             "name": "maia/mail-mimedecode",
@@ -37,11 +37,11 @@
         },
         {
             "name": "maia/net-imap",
-            "version": "1.0.0",
+            "version": "1.1.0",
             "dist": {
                 "type": "path",
                 "url": "net-imap",
-                "reference": "ad174eadb9a06d40df65ffa0fbe2ed44c2d7d032"
+                "reference": "24e523a5b16f0c473ea0850a8e7355542a9baa26"
             },
             "require": {
                 "pear/pear-core-minimal": "*"
@@ -58,7 +58,7 @@
             "license": [
                 "GPL-3.0-only"
             ],
-            "description": "Maia's IMAP client, in place of PEAR's Net_IMAP: Net/IMAP.php, the class Net_IMAP with what auth_imap() uses (the constructor, login() and disconnect()). It verifies the server's certificate and sends no password unencrypted unless config.php says so (the settings are in its header). From web/Net_IMAP.php of github.com/tognet/maiamailguard-docker at commit b018b7f865255371e2cd9f447bfade57c39f584f, SHA-256 ff7012d59f5d5a9ccdfd2eaf0363d08183f24c3c1bbe58dce345c3e933d95e81.",
+            "description": "Maia's IMAP client, in place of PEAR's Net_IMAP: Net/IMAP.php, the class Net_IMAP with what auth_imap() uses (the constructor, login() and disconnect()). STARTTLS when the server offers it, the password unencrypted when it does not (unless $auth_imap_allow_plaintext is false), the server's certificate checked except for a server on this host; the settings are in its header. From web/Net_IMAP.php of github.com/tognet/maiamailguard-docker at commit b018b7f865255371e2cd9f447bfade57c39f584f (SHA-256 ff7012d59f5d5a9ccdfd2eaf0363d08183f24c3c1bbe58dce345c3e933d95e81), with PEAR Net_IMAP's defaults for plaintext and for a server on this host.",
             "transport-options": {
                 "symlink": false,
                 "relative": true
