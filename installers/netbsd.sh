@@ -174,6 +174,8 @@ if [ "$db_install" = 1 ]; then
   pkgin_all mariadb-server || { fail "MariaDB could not be installed"; needs_attention; }
   # (its rc.d script makes the system tables the first time it starts)
   rc_script mariadb
+  # rows as large as the messages maiad keeps (installer-lib.sh)
+  db_packet_conf /usr/pkg/etc/my.cnf
   /etc/rc.d/mariadb start
   _n=0
   until mariadb-admin ping >/dev/null 2>&1 || [ "$_n" -ge 60 ]; do
@@ -203,6 +205,7 @@ SQL
     fail "the tables could not be created"
     needs_attention
   fi
+  db_packet_check mysql_root
 fi
 
 stage "Fetching the SpamAssassin rules"
@@ -253,6 +256,8 @@ pf_conf -e inet_interfaces=all
 pf_conf -e "myhostname=$fqdn"
 pf_conf -e "mydomain=$domain"
 pf_conf -e "content_filter=maia:[127.0.0.1]:10024"
+# messages of up to 25 MB, as maiad takes
+pf_message_size pf_conf
 # the web interface's mail (PEAR Mail) may come without a Message-ID
 pf_conf -e always_add_missing_headers=yes
 [ -n "$relay" ] && pf_conf -e "relayhost=$relay"

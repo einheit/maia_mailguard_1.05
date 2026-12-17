@@ -82,6 +82,79 @@ needs_attention() {
   read junk
 }
 
+# The size of message a new install takes: maiad's limit
+# (maia_config.size_limit, in the database's layout, files/maia-*.sql) and
+# Postfix's (pf_message_size), 25 MB. Postfix's own default, 10 MB, is below
+# what most mail servers take now.
+maia_message_size=26214400
+
+# pf_message_size POSTCONF...: Postfix takes messages of up to 25 MB, as
+# maiad does, where main.cf sets no message_size_limit of its own. POSTCONF
+# is the postconf to run (NetBSD: pkgsrc's, for /usr/pkg/etc/postfix). Not
+# where main.cf limits mailbox_size_limit or virtual_mailbox_limit below
+# that: Postfix's delivery agents do not start with a message size limit
+# above theirs.
+pf_message_size() {
+  _set=$("$@" -n message_size_limit 2>/dev/null)
+  if [ -n "$_set" ]; then
+    ok "Postfix keeps the message size limit main.cf sets: ${_set#*= } bytes"
+    return 0
+  fi
+  for _p in mailbox_size_limit virtual_mailbox_limit; do
+    _v=$("$@" -h "$_p" 2>/dev/null)
+    case "$_v" in ''|*[!0-9]*) continue ;; esac
+    if [ "$_v" -ne 0 ] && [ "$_v" -lt "$maia_message_size" ]; then
+      warn "Postfix keeps its message size limit, $("$@" -h message_size_limit) bytes: $_p is $_v, below the $maia_message_size bytes maiad takes"
+      return 0
+    fi
+  done
+  if "$@" -e "message_size_limit=$maia_message_size"; then
+    ok "Postfix takes messages of up to 25 MB (message_size_limit $maia_message_size), as maiad does"
+  else
+    warn "Postfix's message_size_limit could not be set to $maia_message_size"
+  fi
+}
+
+# db_packet_conf FILE: max_allowed_packet = 64M for the MariaDB or MySQL
+# server the installer installs here, before it starts or is restarted.
+# maiad keeps a quarantined message whole, in one row, and takes no message
+# larger than the server's max_allowed_packet, less 1024 bytes: MariaDB's
+# default, 16 MB, would cut the 25 MB it takes down to that. 64 MB is MySQL
+# 8's own default. FILE is a file of Maia's own in the folder the server
+# reads its settings from, or, where it has none, the server's settings
+# file, at whose end the block goes: what is read last counts.
+db_packet_conf() {
+  grep -q '^# begin_maia_config' "$1" 2>/dev/null && return 0
+  [ -f "$1" ] && cp -p "$1" "$1-save-$$"
+  {
+    [ -s "$1" ] && echo
+    echo "# begin_maia_config"
+    echo "# maiad keeps a quarantined message whole, in one row, and takes none"
+    echo "# larger than max_allowed_packet (less 1024 bytes); it takes 25 MB"
+    echo "[mysqld]"
+    echo "max_allowed_packet = 64M"
+    echo "# end_maia_config"
+  } >>"$1"
+}
+
+# db_packet_check CLIENT...: says whether the database server installed here
+# takes rows as large as the messages maiad takes; CLIENT is its client, run
+# as root
+db_packet_check() {
+  _b=$("$@" -N -e 'SELECT @@max_allowed_packet' 2>/dev/null | tr -d '[:space:]')
+  case "$_b" in
+  ''|*[!0-9]*) warn "the database server's max_allowed_packet could not be read" ;;
+  *)
+    if [ "$_b" -ge $((maia_message_size + 1024)) ]; then
+      ok "the database server takes rows of up to $((_b / 1048576)) MB (max_allowed_packet), room for the 25 MB maiad takes"
+    else
+      warn "the database server takes rows of up to $_b bytes (max_allowed_packet): maiad takes no message larger than $((_b - 1024)) bytes"
+      warn "set max_allowed_packet = 64M in its settings, under [mysqld], and restart it"
+    fi
+    ;;
+  esac
+}
+
 # upgrade_if_installed: when Maia is installed on this host already, it is
 # upgraded instead of installed over (upgrade/maia-upgrade.sh, see
 # docs/upgrade.txt), and the installer ends there. The upgrade installs what

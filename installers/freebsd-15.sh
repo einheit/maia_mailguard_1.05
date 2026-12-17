@@ -130,6 +130,9 @@ if [ $DB_INST -eq 1 ]; then
     fail "problem importing maia schema - db needs attention"
     needs_attention
   fi
+  # (MySQL 8's own max_allowed_packet, 64 MB, leaves room for the 25 MB
+  # messages maiad keeps: nothing to set)
+  db_packet_check mysql
 fi
 
 ok "stage 1 complete"

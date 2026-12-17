@@ -451,6 +451,36 @@
            }
         }
 
+        # Message size: maiad keeps a quarantined message whole, in one row,
+        # and MySQL and MariaDB refuse a row larger than max_allowed_packet.
+        # Where maia_config.size_limit is above it, maiad takes no message
+        # larger than max_allowed_packet less 1024 bytes, and treats larger
+        # ones as oversized (oversize_policy: bounced, or passed unscanned).
+        # Before the tables are there (a database set up by hand), nothing
+        # is said.
+        if ($dbtype eq 'MySQL Server') {
+            my ($limit, $packet);
+            eval {
+                local $dbh->{PrintError} = 0;
+                local $dbh->{RaiseError} = 1;
+                ($limit) = $dbh->selectrow_array("SELECT size_limit FROM maia_config WHERE id = 0");
+                ($packet) = $dbh->selectrow_array('SELECT @@max_allowed_packet');
+            };
+            if (defined($limit) && $limit =~ /^[0-9]+$/ && defined($packet) && $packet =~ /^[0-9]+$/) {
+                if ($limit > $packet) {
+                    printf("%-" . COLUMN_1_WIDTH . "s : %s\n", "Message size limit",
+                           sprintf("WARNING (maia_config.size_limit is %d bytes, but the database " .
+                                   "server's max_allowed_packet is %d: maiad takes no message larger " .
+                                   "than %d bytes. Set max_allowed_packet = 64M on the database " .
+                                   "server, under [mysqld], and restart it)",
+                                   $limit, $packet, $packet - 1024));
+                } else {
+                    printf("%-" . COLUMN_1_WIDTH . "s : %s\n", "Message size limit",
+                           sprintf("OK (%d bytes; max_allowed_packet %d)", $limit, $packet));
+                }
+            }
+        }
+
         # Disconnect from the database
         $dbh->disconnect;
 

@@ -226,6 +226,18 @@ After a pkgsrc upgrade of one of those packages, compare its script in
 - MariaDB, with DB_INSTALL: the server package; its rc.d script makes the
   system tables the first time it starts, in /var/db/mariadb. The
   database uses utf8mb4, with its account for localhost and for any host.
+- Message size: Postfix takes messages of up to 25 MB (message_size_limit
+  in /usr/pkg/etc/postfix/main.cf, where main.cf sets none of its own), as
+  maiad does (maia_config.size_limit, on the web interface's System
+  Configuration page; oversize_policy says what becomes of larger ones).
+  maiad keeps a quarantined message whole, in one row, and takes none
+  larger than the database server's max_allowed_packet, less 1024 bytes.
+  MariaDB installed here has it at 64 MB, in a block of its own at the end
+  of /usr/pkg/etc/my.cnf (MariaDB's own default is 16 MB). A database
+  server elsewhere needs max_allowed_packet = 64M, under [mysqld];
+  configtest.pl says when it is below maiad's limit. While maiad scans a
+  large message, its process takes many times the message's size in
+  memory: some 225 MB for 16 MB.
 
 
 The web interface

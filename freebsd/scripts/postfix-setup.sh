@@ -14,6 +14,11 @@ cp /usr/local/etc/postfix/master.cf /usr/local/etc/postfix/master.cf-save-$$
 
 postconf -e inet_interfaces=all
 postconf -e content_filter=maia:[127.0.0.1]:10024
+# messages of up to 25 MB, as maiad takes (installer-lib.sh)
+if [ -f ./freebsd/scripts/installer-lib.sh ]; then
+  . ./freebsd/scripts/installer-lib.sh
+  pf_message_size postconf
+fi
 
 # need to add headers to the emails from maia
 # due to failure of pear mail to add message-id

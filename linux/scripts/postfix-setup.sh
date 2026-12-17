@@ -40,6 +40,11 @@ if [ $web_only = 1 ]; then
 else
   postconf -e inet_interfaces=all
   postconf -e content_filter=maia:[127.0.0.1]:10024
+  # messages of up to 25 MB, as maiad takes (installer-lib.sh)
+  if [ -f ./linux/scripts/installer-lib.sh ]; then
+    . ./linux/scripts/installer-lib.sh
+    pf_message_size postconf
+  fi
 fi
 
 # need to add headers to the emails from maia

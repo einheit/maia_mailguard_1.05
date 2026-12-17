@@ -8517,6 +8517,10 @@ sub mime_ambiguity($) {
   undef;
 }
 
+# check_mail's warning that the size limit is above max_allowed_packet: the
+# two numbers it was last given for, in this process
+my $maia_size_warned;
+
 # Checks the message stored on a file. File must already
 # be open on file handle $msginfo->mail_text; it need not be positioned
 # properly, check_mail must not close the file handle.
@@ -8617,8 +8621,14 @@ sub check_mail($$$$) {
     if (maia_get_database_type($dbh) =~ /^mysql$/si) {
         my $mysql_size_limit = maia_get_mysql_size_limit($dbh);
         if ($size_limit > $mysql_size_limit) {
-            do_log(0, sprintf("Maia: [check_mail] WARNING: Size limit (%ld) > max_allowed_packet (%ld); effective size limit is %ld bytes",
-                   $size_limit, $mysql_size_limit, $mysql_size_limit - 1024));
+            # said once by each child, and again when either number changes,
+            # not for every message
+            my $warned = "$size_limit/$mysql_size_limit";
+            if (($maia_size_warned // '') ne $warned) {
+                do_log(0, sprintf("Maia: [check_mail] WARNING: Size limit (%ld) > max_allowed_packet (%ld); effective size limit is %ld bytes",
+                       $size_limit, $mysql_size_limit, $mysql_size_limit - 1024));
+                $maia_size_warned = $warned;
+            }
             $size_limit = $mysql_size_limit - 1024; # allow a small padding margin
         }
     }
