@@ -99,7 +99,7 @@ upgrade_if_installed() {
 # uncompressed downloads fail; it is to close after 2027. A module given
 # with a version (Log-1.13.3) is the one shipped there. Modules installed
 # already are left as they are; those a module needs (Mail_mimeDecode
-# needs Mail_Mime, Numbers_Words Math_BigInteger, the Net_ modules
+# needs Mail_Mime, Numbers_Words Math_BigInteger, Net_SMTP and Net_POP3
 # Net_Socket) are added. The files are unpacked here first, so that PEAR
 # needs no zlib in PHP (pkgsrc's PHP has none unless php83-zlib is added).
 # PEAR is the pear command, or the one -c names.
@@ -112,7 +112,7 @@ pear_shipped() {
     case "$_m" in
     Mail_mimeDecode) _want="$_want Mail_Mime" ;;
     Numbers_Words) _want="$_want Math_BigInteger" ;;
-    Net_SMTP|Net_IMAP|Net_POP3) _want="$_want Net_Socket" ;;
+    Net_SMTP|Net_POP3) _want="$_want Net_Socket" ;;
     esac
     _want="$_want $_m"
   done
@@ -338,25 +338,44 @@ composer_fallback() {
   warn "$1"
 }
 
-# mimedecode_fixed DIR: Mail_mimeDecode as PHP 8 needs it, in the folder DIR
-# of the PEAR modules: Maia's copy (files/composer/mail-mimedecode) replaces
-# the file PEAR's installer or the system's package put there, which is kept
-# as Mail/mimeDecode.php-orig
-mimedecode_fixed() {
-  _m=$1/Mail/mimeDecode.php
-  if [ -z "$1" ] || [ ! -f "$_m" ]; then
-    warn "Mail_mimeDecode is not installed: $_m is not there"
+# maia_copies DIR: Maia's own copies of two modules, in the folder DIR of
+# the PEAR modules: Mail_mimeDecode as PHP 8 needs it
+# (files/composer/mail-mimedecode), which replaces the file PEAR's installer
+# or the system's package put there (kept as Mail/mimeDecode.php-orig), and
+# Maia's IMAP client (files/composer/net-imap), as Net/IMAP.php, in place of
+# PEAR's Net_IMAP (one there is kept as Net/IMAP.php-orig)
+maia_copies() {
+  if [ -z "$1" ] || [ ! -d "$1" ]; then
+    warn "PEAR's folder ${1:-(none)} is not there: Maia's copies of Mail_mimeDecode and Net_IMAP are not installed"
     return 1
   fi
-  [ -f "$_m-orig" ] || cp -p "$_m" "$_m-orig"
-  cp files/composer/mail-mimedecode/Mail/mimeDecode.php "$_m" \
-    && ok "Mail_mimeDecode has its fix for PHP 8, in $1"
+  _rc=0
+  _m=$1/Mail/mimeDecode.php
+  if [ -f "$_m" ]; then
+    [ -f "$_m-orig" ] || cp -p "$_m" "$_m-orig"
+    cp files/composer/mail-mimedecode/Mail/mimeDecode.php "$_m" \
+      && ok "Mail_mimeDecode has its fix for PHP 8, in $1" || _rc=1
+  else
+    warn "Mail_mimeDecode is not installed: $_m is not there"
+    _rc=1
+  fi
+  _m=$1/Net/IMAP.php
+  if [ -f "$_m" ] && [ ! -f "$_m-orig" ] && ! grep -q 'Maia Mailguard' "$_m"; then
+    cp -p "$_m" "$_m-orig"
+  fi
+  if mkdir -p "$1/Net" && cp files/composer/net-imap/Net/IMAP.php "$_m"; then
+    ok "Maia's IMAP client is in $1, as Net/IMAP.php"
+  else
+    _rc=1
+  fi
+  return $_rc
 }
 
 # pear_modules [-c PEAR] MODULE...: the PEAR modules the web interface loads,
 # with Composer (composer_modules); when that can not be done, from
 # files/pear with PEAR's installer instead (pear_shipped, which takes the
-# same arguments), and Mail_mimeDecode fixed for PHP 8 (mimedecode_fixed)
+# same arguments), with Maia's copies of Mail_mimeDecode and Net_IMAP
+# (maia_copies)
 pear_modules() {
   composer_modules && return 0
   composer_fallback "the PEAR modules are installed from files/pear instead, with PEAR's installer" \
@@ -364,8 +383,8 @@ pear_modules() {
   _pear=pear
   if [ "$1" = -c ]; then _pear=$2; fi
   pear_shipped "$@"
-  _rc=$?
+  _prc=$?
   "$_pear" list
-  mimedecode_fixed "$("$_pear" config-get php_dir 2>/dev/null)" || _rc=1
-  return $_rc
+  maia_copies "$("$_pear" config-get php_dir 2>/dev/null)" || _prc=1
+  return $_prc
 }

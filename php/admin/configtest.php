@@ -485,28 +485,29 @@ if (!$found) {
 }
     print_row("PEAR::Auth_SASL", $result, $status);
 
-    // PEAR::Net_IMAP
-list($found, $version) = pear_module("Net/IMAP.php", "Net_IMAP", array("pear/net_imap"));
-if (!$found) {
-    $result = "Not installed.  This PHP extension is required to authenticate maia against IMAP.";
+    // Net_IMAP: Maia's IMAP client (files/composer/net-imap in Maia's source),
+    // which auth_imap() loads as Net/IMAP.php in place of PEAR's Net_IMAP
+$imap_file = stream_resolve_include_path("Net/IMAP.php");
+$imap_version = null;
+try {
+    if (class_exists('Composer\InstalledVersions') && \Composer\InstalledVersions::isInstalled('maia/net-imap')) {
+        $imap_version = \Composer\InstalledVersions::getPrettyVersion('maia/net-imap');
+    }
+} catch (Throwable $e) {
+}
+if ($imap_file === false) {
+    $result = "Not installed.  Maia's IMAP client (Net/IMAP.php) is needed to authenticate maia against IMAP." . $pear_missing;
     $status = WARN;
-} elseif (pear_version_known($version) && PHP_MAJOR_VERSION >= 8 && version_compare($version, "1.1.4", "<")) {
-    // older releases only have PHP 4 style constructors, which PHP 8
-    // no longer runs: the object never connects to the server
-    $result = "Net_IMAP " . $version . " can not connect under PHP 8, so IMAP authentication fails. " .
-              "Upgrade to 1.1.4 or later.";
-    $status = WARN;
-} elseif ($version === "1.0.3" && $php_version >= "5.0.0") {
-    $result = "A bug exists in Net_IMAP 1.0.3 when run under PHP 5.";
-    $status = WARN;
-} elseif ($version === "1.1.1") {
-    $result = "A regression bug exists in Net_IMAP 1.1.1, possibly restricted to ssl on alternate ports; Reverting to 1.1.0 helps.";
+} elseif (strpos((string) @file_get_contents($imap_file, false, null, 0, 4096), "Maia Mailguard") === false) {
+    $result = "PHP finds PEAR's Net_IMAP (" . htmlspecialchars($imap_file) . "), not Maia's IMAP client: " .
+              "IMAP logins can hang or fail." . $pear_missing;
     $status = WARN;
 } else {
-    $result = pear_installed($version);
+    $result = ($imap_version !== null && $imap_version !== '' ? ltrim($imap_version, 'vV') : "installed, version not known") .
+              " (Maia's IMAP client)";
     $status = OK;
 }
-    print_row("PEAR::Net_IMAP", $result, $status);
+    print_row("Net_IMAP", $result, $status);
 
     // PEAR::Net_POP3
 list($found, $version) = pear_module("Net/POP3.php", "Net_POP3", array("pear/net_pop3"));

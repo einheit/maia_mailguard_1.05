@@ -238,10 +238,9 @@
 
     // *** AUTHENTICATING VIA IMAP ***
     //
-    // IMAP support is provided by the Net_IMAP PEAR module
-    // http://pear.php.net/package/Net_IMAP
-    // PHP 8 needs Net_IMAP 1.1.4 or later ("pear upgrade Net_IMAP"); older
-    // releases can not connect, and every IMAP login fails.
+    // IMAP logins go through Maia's own IMAP client (Net/IMAP.php, from
+    // files/composer/net-imap in Maia's source), in place of PEAR's
+    // Net_IMAP.
     //
     // Recommended for a mail server that is not on this host: IMAP over
     // SSL/TLS. Set the port to 993 and add "ssl://" to the hostname:
@@ -250,12 +249,25 @@
     // The connection is then encrypted before anything is sent.
     //
     // On port 143 without "ssl://" the connection is encrypted (STARTTLS)
-    // only if the server offers it. If it does not, the password is sent
-    // unencrypted. Use this for a server on this host, or on a network you
-    // trust.
+    // if the server offers it. If it does not, the password is sent
+    // unencrypted: for a server on this host, or on a network you trust.
+    // $auth_imap_allow_plaintext = false refuses that instead.
     //
-    // Either way the server's certificate has to be valid for the hostname
-    // given here, or logins fail.
+    // An encrypted connection needs the server's certificate to be valid
+    // for the hostname given here, or logins fail; for a server on this
+    // host (localhost, 127.0.0.1, ::1) any certificate is accepted.
+    // Optional settings:
+    //   $auth_imap_tls_ca_file = "/etc/ssl/mail-ca.pem";
+    //       the CA, or the self-signed certificate, to trust
+    //   $auth_imap_tls_peer_name = "mail.example.com";
+    //       the name in the certificate, where it is not the hostname
+    //   $auth_imap_tls_verify = false;
+    //       no certificate checks (true: checks for this host's server too)
+    //   $auth_imap_allow_plaintext = false;
+    //       no login over a connection that is not encrypted
+    //   $auth_imap_timeout = 30;
+    //       seconds to wait for the server (30 when not set)
+    // Why a login could not be checked goes to PHP's error log.
 
     // Standard IMAP
     $auth_imap_host = "localhost";

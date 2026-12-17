@@ -199,6 +199,26 @@ packages.sury.org repository for PHP's extras, as the installer does.
 Installing can upgrade packages already installed. After PHP modules are
 installed, the web servers that run here, and PHP-FPM, are restarted.
 
+The PEAR modules the web interface loads are installed with Composer, from
+files/composer/composer.lock, whenever that lock file differs from the copy
+beside them (files/composer/README.txt says where): git, and on FreeBSD
+PHP's phar and filter extensions, are installed for it when they are
+missing, and github.com is the one site it needs. When Composer can not
+install them, the modules PHP has already are used, as before.
+
+IMAP logins ($auth_method "imap" in config.php) go through Maia's own IMAP
+client now, in place of PEAR's Net_IMAP. Like PEAR's, it encrypts the
+connection with STARTTLS when the server offers it, sends the password
+unencrypted when the server does not, and checks the server's certificate;
+for a server on this host (localhost, 127.0.0.1, ::1) any certificate is
+accepted. Unlike PEAR's 1.1.4, it does not hang when a STARTTLS handshake
+fails: a login that can not be checked fails at once, and why goes to PHP's
+error log. Its settings ($auth_imap_allow_plaintext = false refuses logins
+that are not encrypted) are in the IMAP section of this version's
+config.php template. On a host whose web interface logs users in with
+IMAP, the upgrade connects to that server as a login would, sending no
+password, and says at its end why it could not, if it could not.
+
 Nothing is installed for a dormant part (see "Roles"): it is only
 replaced. On FreeBSD, the web interface's packages are PHP 8.3's: on a host
 with another PHP version they are not installed, since pkg would replace

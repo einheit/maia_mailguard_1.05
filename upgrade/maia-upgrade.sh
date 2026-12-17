@@ -1616,6 +1616,40 @@ filter_left() {
     echo "interface sends its own mail through 127.0.0.1:10025, which is not filtered):"
     echo "  ${pf_sbin:+$pf_sbin/}postconf -X content_filter && ${pf_sbin:+$pf_sbin/}postfix reload"
 }
+# imap_left: the web interface checks logins against an IMAP server
+# ($auth_method "imap" in config.php), now with Maia's own IMAP client
+# (files/composer/net-imap). It connects to the server as a login would, and
+# asks with no user name, so no password is sent: when it can not get that
+# far (the server can not be reached, its certificate is not accepted, or
+# config.php refuses a connection that is not encrypted), every IMAP login
+# would fail too, and why is said. Said, not changed: config.php is the
+# site's.
+imap_left() {
+    [ "${has_web:-0}" = 1 ] && [ -f "${web_path:-$web_dir}/config.php" ] || return 0
+    [ "$(setting "${web_path:-$web_dir}/config.php" auth_method)" = imap ] || return 0
+    php_cli || return 0
+    _why=$(cd "${web_path:-$web_dir}" && "$php_bin" -d display_errors=0 -d log_errors=1 -d error_log= -r '
+        require "./autoload.php";
+        @include "./config.php";
+        require_once "Net/IMAP.php";
+        if (!defined("Net_IMAP::MSG_DENIED")) {
+            exit(0);
+        }
+        $imap = new Net_IMAP(isset($auth_imap_host) ? $auth_imap_host : "localhost",
+                             isset($auth_imap_port) ? $auth_imap_port : 143);
+        $r = $imap->login("", "", false, false);
+        $imap->disconnect();
+        exit(is_object($r) && $r->getMessage() !== Net_IMAP::MSG_DENIED ? 1 : 0);' 2>&1)
+    [ $? = 1 ] || return 0
+    echo
+    warn "The web interface checks logins against IMAP with Maia's own IMAP client now,"
+    warn "and it can not log in to the IMAP server config.php names, so every IMAP"
+    warn "login fails:"
+    echo "$_why" | sed -n 's/^.*Maia IMAP authentication/  Maia IMAP authentication/p' | head -n 3
+    echo "Set it right in config.php (its IMAP section, in $cfg_tpl/config.php.tmpl, has"
+    echo "the settings: \$auth_imap_tls_ca_file, \$auth_imap_tls_peer_name and the rest;"
+    echo "docs/upgrade.txt)."
+}
 # clamd_socket_left: clamd's socket is in a group maiad does not keep, and
 # only that group may use it. maiad is started as root and keeps only the
 # groups maiad.conf's $daemon_group names, so it cannot reach clamd, and
@@ -1683,6 +1717,7 @@ if [ "$backup_made" = 0 ]; then
     say_web_left
     filter_left
     clamd_socket_left
+    imap_left
     if [ -s "$tmp/pending" ]; then
         echo
         warn "These are still waiting for their .pkgnew to be merged in:"
@@ -1725,6 +1760,7 @@ fi
 say_web_left
 filter_left
 clamd_socket_left
+imap_left
 [ "$enable_change" = enable ] && echo "maiad is set to start at boot now."
 [ "$enable_change" = disable ] && echo "maiad is no longer set to start at boot."
 if [ "$from_package" = 1 ]; then

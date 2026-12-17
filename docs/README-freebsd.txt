@@ -105,13 +105,14 @@ PEAR modules (php83-pear-*) and Smarty (smarty3-php83). The rest:
 - The PEAR modules the web interface loads, with Composer, from
   files/composer/composer.lock (files/composer/README.txt), in
   /usr/local/share/maia-mailguard/vendor: Mail_mimeDecode (Maia's own copy,
-  fixed for PHP 8), Pager, Net_Socket, Net_SMTP, Auth_SASL, Log, Net_POP3
-  and Net_IMAP, and what these need. Composer and the modules come from
-  github.com, and git-lite, php83-phar and php83-filter are installed for
-  it. FreeBSD's packages of the PEAR modules are there too, with Log from
-  the copies shipped in files/pear (pear.php.net is only an archive now;
-  files/pear/README.txt), installed with pear install --offline, and Maia's
-  copy of Mail_mimeDecode: the web interface uses them should Composer fail.
+  fixed for PHP 8), Pager, Net_Socket, Net_SMTP, Auth_SASL, Log, Net_POP3,
+  Maia's own IMAP client in place of PEAR's Net_IMAP, and what these need.
+  Composer and the modules come from github.com, and git-lite, php83-phar
+  and php83-filter are installed for it. FreeBSD's packages of the PEAR
+  modules are there too, with Log from the copies shipped in files/pear
+  (pear.php.net is only an archive now; files/pear/README.txt), installed
+  with pear install --offline, and Maia's copies of Mail_mimeDecode and of
+  its IMAP client: the web interface uses them should Composer fail.
 - HTML Purifier 4.18.0, from files/ in the source tree.
 - mcrypt: the php83-mcrypt or php83-pecl-mcrypt package where there is
   one, and phpseclib with its mcrypt_compat, fetched from GitHub

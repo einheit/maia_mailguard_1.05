@@ -4,7 +4,7 @@
         "Read more about it at https://getcomposer.org/doc/01-basic-usage.md#installing-dependencies",
         "This file is @generated automatically"
     ],
-    "content-hash": "1d4763f6fb72f03c744ba6f38e59cbad",
+    "content-hash": "32c66d00bd902b77d65c724def1205f3",
     "packages": [
         {
             "name": "maia/mail-mimedecode",
@@ -30,6 +30,35 @@
                 "BSD-3-Clause"
             ],
             "description": "PEAR's Mail_mimeDecode 1.5.6 as PHP 8 needs it. Mail/mimeDecode.php is mimeDecode.php of github.com/jdimeglio/mimeDecode-fix-PHP8 at commit 3e24106ae86486191b93f601b12b44b47b72efe8, SHA-256 1e7f2b16e9fe03ba71dcb2278029b83bd3499573f6b8cfde57bdbb379ea64bed.",
+            "transport-options": {
+                "symlink": false,
+                "relative": true
+            }
+        },
+        {
+            "name": "maia/net-imap",
+            "version": "1.1.0",
+            "dist": {
+                "type": "path",
+                "url": "net-imap",
+                "reference": "24e523a5b16f0c473ea0850a8e7355542a9baa26"
+            },
+            "require": {
+                "pear/pear-core-minimal": "*"
+            },
+            "type": "library",
+            "autoload": {
+                "psr-0": {
+                    "Net_IMAP": "./"
+                }
+            },
+            "include-path": [
+                "./"
+            ],
+            "license": [
+                "GPL-3.0-only"
+            ],
+            "description": "Maia's IMAP client, in place of PEAR's Net_IMAP: Net/IMAP.php, the class Net_IMAP with what auth_imap() uses (the constructor, login() and disconnect()). STARTTLS when the server offers it, the password unencrypted when it does not (unless $auth_imap_allow_plaintext is false), the server's certificate checked except for a server on this host; the settings are in its header. From web/Net_IMAP.php of github.com/tognet/maiamailguard-docker at commit b018b7f865255371e2cd9f447bfade57c39f584f (SHA-256 ff7012d59f5d5a9ccdfd2eaf0363d08183f24c3c1bbe58dce345c3e933d95e81), with PEAR Net_IMAP's defaults for plaintext and for a server on this host.",
             "transport-options": {
                 "symlink": false,
                 "relative": true
@@ -204,69 +233,6 @@
             },
             "time": "2025-07-27T00:25:20+00:00",
             "published-time": "2025-07-27T00:25:44+00:00"
-        },
-        {
-            "name": "pear/net_imap",
-            "version": "1.1.4",
-            "source": {
-                "type": "git",
-                "url": "https://github.com/pear/Net_IMAP.git",
-                "reference": "473b2afc95714d13afbaa3bbbdd8cb361af527ec"
-            },
-            "dist": {
-                "type": "zip",
-                "url": "https://api.github.com/repos/pear/Net_IMAP/zipball/473b2afc95714d13afbaa3bbbdd8cb361af527ec",
-                "reference": "473b2afc95714d13afbaa3bbbdd8cb361af527ec",
-                "shasum": ""
-            },
-            "require": {
-                "pear/net_socket": "*",
-                "pear/pear_exception": "*"
-            },
-            "require-dev": {
-                "phpunit/phpunit": "*"
-            },
-            "suggest": {
-                "pear/auth_sasl": "Install optionally via your project's composer.json"
-            },
-            "type": "library",
-            "autoload": {
-                "psr-0": {
-                    "Net": "./"
-                }
-            },
-            "notification-url": "https://packagist.org/downloads/",
-            "include-path": [
-                "./"
-            ],
-            "license": [
-                "PHP-3.01"
-            ],
-            "authors": [
-                {
-                    "name": "Anish Mistry",
-                    "email": "amistry@am-productions.biz",
-                    "role": "Lead"
-                },
-                {
-                    "name": "Sebastian Ebling",
-                    "email": "hudeldudel@php.net",
-                    "role": "Lead"
-                },
-                {
-                    "name": "Damian Alejandro Fernandez Sosa",
-                    "email": "damlists@cnba.uba.ar",
-                    "role": "Lead"
-                }
-            ],
-            "description": "More info available on: http://pear.php.net/package/Net_IMAP",
-            "support": {
-                "issues": "http://pear.php.net/bugs/search.php?cmd=display&package_name[]=Net_IMAP",
-                "source": "https://github.com/pear/Net_IMAP"
-            },
-            "abandoned": true,
-            "time": "2024-03-10T16:45:11+00:00",
-            "published-time": "2024-03-10T16:45:35+00:00"
         },
         {
             "name": "pear/net_pop3",

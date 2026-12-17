@@ -244,9 +244,36 @@
 
     // *** AUTHENTICATING VIA IMAP ***
     //
-    // IMAP support is provided by the Net_IMAP PEAR module
-    // http://pear.php.net/package/Net_IMAP
-    // If you need ssl support, set the port to 993 and add "ssl://" to the hostname
+    // IMAP logins go through Maia's own IMAP client (Net/IMAP.php, from
+    // files/composer/net-imap in Maia's source), in place of PEAR's
+    // Net_IMAP.
+    //
+    // Recommended for a mail server that is not on this host: IMAP over
+    // SSL/TLS. Set the port to 993 and add "ssl://" to the hostname:
+    //   $auth_imap_host = "ssl://mail.example.com";
+    //   $auth_imap_port = 993;
+    // The connection is then encrypted before anything is sent.
+    //
+    // On port 143 without "ssl://" the connection is encrypted (STARTTLS)
+    // if the server offers it. If it does not, the password is sent
+    // unencrypted: for a server on this host, or on a network you trust.
+    // $auth_imap_allow_plaintext = false refuses that instead.
+    //
+    // An encrypted connection needs the server's certificate to be valid
+    // for the hostname given here, or logins fail; for a server on this
+    // host (localhost, 127.0.0.1, ::1) any certificate is accepted.
+    // Optional settings:
+    //   $auth_imap_tls_ca_file = "/etc/ssl/mail-ca.pem";
+    //       the CA, or the self-signed certificate, to trust
+    //   $auth_imap_tls_peer_name = "mail.example.com";
+    //       the name in the certificate, where it is not the hostname
+    //   $auth_imap_tls_verify = false;
+    //       no certificate checks (true: checks for this host's server too)
+    //   $auth_imap_allow_plaintext = false;
+    //       no login over a connection that is not encrypted
+    //   $auth_imap_timeout = 30;
+    //       seconds to wait for the server (30 when not set)
+    // Why a login could not be checked goes to PHP's error log.
 
     // Standard IMAP
     $auth_imap_host = "localhost";
