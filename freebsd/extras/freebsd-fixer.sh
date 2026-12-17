@@ -9,11 +9,8 @@ echo "that will allow Maia-Mailguard to work properly"
 echo
 
 # Install packages
-echo "Installing needed packages"
+echo "Updating the package catalogue"
 pkg update
-if ( ! which git > /dev/null ); then
-	pkg install -y git-tiny
-fi
 
 # PEAR fixes
 echo "Downgrading pear-Log"
@@ -24,13 +21,14 @@ gzip -dc "$(dirname "$0")/../../files/pear/Log-1.13.3.tgz" >/tmp/Log-1.13.3.tar
 pear install --offline /tmp/Log-1.13.3.tar
 rm -f /tmp/Log-1.13.3.tar
 
-# Patch mimeDecode for PHP8+
-echo "Patching mimeDecode"
-MIME_TMP=`mktemp -d /tmp/mime-XXXX`
-git clone https://github.com/jdimeglio/mimeDecode-fix-PHP8.git ${MIME_TMP}
-cp /usr/local/share/pear/Mail/mimeDecode.php /usr/local/share/pear/Mail/mimeDecode.php.orig
-cp ${MIME_TMP}/mimeDecode.php /usr/local/share/pear/Mail/
-rm -rf ${MIME_TMP}
+# Maia's own copies, from files/composer in Maia's source, without the
+# network: Mail_mimeDecode as PHP 8 needs it, and Maia's IMAP client in place
+# of PEAR's Net_IMAP (maia_copies, in freebsd/scripts/installer-lib.sh; the
+# files they replace are kept as Mail/mimeDecode.php-orig and
+# Net/IMAP.php-orig)
+echo "Installing Maia's Mail_mimeDecode and IMAP client"
+( cd "$(dirname "$0")/../.." && . ./freebsd/scripts/installer-lib.sh \
+    && maia_copies /usr/local/share/pear )
 
 # HTMLPurifier install
 echo "Installing HTMLPurifier (side-loading)"
