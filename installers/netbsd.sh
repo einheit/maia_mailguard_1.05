@@ -372,3 +372,9 @@ echo "  http://$fqdn/maia/login.php?super=register"
 echo
 echo "Cron jobs keep the quarantine and the statistics up to date: see"
 echo "docs/cronjob.txt (on NetBSD, crontab -u _maia -e)."
+echo
+echo "Postfix is pkgsrc's, in /usr/pkg/etc/postfix. root's PATH finds NetBSD's"
+echo "own postconf, postqueue and postfix first, in /usr/sbin, which work on"
+echo "/etc/postfix, not in use: run pkgsrc's by their path, such as"
+echo "  /usr/pkg/sbin/postconf, /usr/pkg/sbin/postqueue -p, /usr/pkg/sbin/postfix reload"
+echo "(docs/README-netbsd.txt)."
