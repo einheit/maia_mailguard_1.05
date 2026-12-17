@@ -1,0 +1,18 @@
+{
+    "name": "maia/mail-mimedecode",
+    "description": "PEAR's Mail_mimeDecode 1.5.6 as PHP 8 needs it. Mail/mimeDecode.php is mimeDecode.php of github.com/jdimeglio/mimeDecode-fix-PHP8 at commit 3e24106ae86486191b93f601b12b44b47b72efe8, SHA-256 1e7f2b16e9fe03ba71dcb2278029b83bd3499573f6b8cfde57bdbb379ea64bed.",
+    "version": "1.5.6",
+    "type": "library",
+    "license": "BSD-3-Clause",
+    "require": {
+        "pear/pear-core-minimal": "*"
+    },
+    "include-path": [
+        "./"
+    ],
+    "autoload": {
+        "psr-0": {
+            "Mail_": "./"
+        }
+    }
+}

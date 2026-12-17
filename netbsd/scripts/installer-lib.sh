@@ -137,3 +137,235 @@ pear_shipped() {
   rm -rf "$_tmp"
   return $_rc
 }
+
+# maia_vendor: where Composer puts the PEAR modules the web interface loads,
+# outside the web interface's folder; php/autoload.php looks for them in the
+# same places. OpenBSD's is inside the chroot httpd and php-fpm run in,
+# where it is /maia-php/vendor.
+case $(uname -s) in
+FreeBSD) maia_vendor=/usr/local/share/maia-mailguard/vendor ;;
+OpenBSD) maia_vendor=/var/www/maia-php/vendor ;;
+NetBSD)  maia_vendor=/var/lib/maia/vendor ;;
+*)       maia_vendor=/usr/share/maia/vendor ;;
+esac
+
+# Composer, which installs them from files/composer/composer.lock: this
+# release, fetched from GitHub, and its SHA-256 (the same on GitHub and on
+# getcomposer.org)
+composer_version=2.11.4
+composer_sha256=564e8ef1c09f08d3e3244b652e61379ee5153a8ea014debce0490ac9f81ec8de
+
+# fetch_url URL FILE: downloads URL into FILE, with curl, wget, fetch
+# (FreeBSD) or ftp (OpenBSD, NetBSD), whichever is here
+fetch_url() {
+  if command -v curl >/dev/null 2>&1; then
+    curl -fsSL -o "$2" "$1"
+  elif command -v wget >/dev/null 2>&1; then
+    wget -q -O "$2" "$1"
+  elif command -v fetch >/dev/null 2>&1; then
+    fetch -q -o "$2" "$1"
+  else
+    ftp -V -o "$2" "$1"
+  fi
+}
+
+# composer_tools_here: whether what Composer needs besides PHP's command line
+# is here: git, which it clones the PEAR modules with, and PHP's phar and
+# filter extensions (packages of their own on FreeBSD, php83-phar and
+# php83-filter; the other systems' PHP has them)
+composer_tools_here() {
+  command -v git >/dev/null 2>&1 || return 1
+  [ "$(uname -s)" = FreeBSD ] && command -v php >/dev/null 2>&1 || return 0
+  [ -z "$(composer_php_missing)" ]
+}
+
+# composer_php_missing: the FreeBSD packages of PHP's extensions Composer
+# needs that are not installed
+composer_php_missing() {
+  _have=$(php -m 2>/dev/null | tr 'A-Z' 'a-z')
+  _pv=$(php -r 'echo PHP_MAJOR_VERSION, PHP_MINOR_VERSION;' 2>/dev/null)
+  for _e in phar filter; do
+    echo "$_have" | grep -q -x "$_e" || echo "php$_pv-$_e"
+  done
+}
+
+# composer_tools: installs what composer_tools_here looks for with this
+# system's packages, when it is not here
+composer_tools() {
+  composer_tools_here && return 0
+  if ! command -v git >/dev/null 2>&1; then
+    case $(uname -s) in
+    FreeBSD) pkg install -y git-lite ;;
+    OpenBSD) pkg_add -I git ;;
+    NetBSD)  pkgin -y install git-base ;;
+    *)
+      if command -v apt-get >/dev/null 2>&1; then
+        apt-get install -y git
+      elif command -v dnf >/dev/null 2>&1; then
+        dnf install -y git
+      elif command -v pacman >/dev/null 2>&1; then
+        pacman -S --noconfirm --needed git
+      fi ;;
+    esac >/dev/null 2>&1
+  fi
+  if [ "$(uname -s)" = FreeBSD ] && command -v php >/dev/null 2>&1; then
+    _missing=$(composer_php_missing)
+    # shellcheck disable=SC2086
+    [ -z "$_missing" ] || pkg install -y $_missing >/dev/null 2>&1
+  fi
+  composer_tools_here
+}
+
+# composer_current: whether $maia_vendor has the PEAR modules as
+# files/composer/composer.lock names them (composer_modules leaves a copy of
+# the lock file it installed from beside $maia_vendor)
+composer_current() {
+  [ -f "$maia_vendor/autoload.php" ] \
+    && cmp -s files/composer/composer.lock "$(dirname "$maia_vendor")/composer.lock"
+}
+
+# composer_modules [PHP]: installs the PEAR modules the web interface loads
+# with Composer, from files/composer/composer.lock, into $maia_vendor, with
+# PHP's command line (PHP, or else the first of php, php-8.3 and php83 that
+# is here). Each module is the Git commit the lock file names, cloned from
+# GitHub with git (installed when it is missing, composer_tools): github.com
+# is the one site it needs, not Packagist, nor pear.php.net. Composer, the
+# release above, comes from GitHub too, checked against its SHA-256. The
+# modules are put together in a folder of their own, and replace what is in
+# $maia_vendor only once they are complete. When it can not be done, it says
+# why and returns non-zero, and $maia_vendor is as it was. When they are
+# there as the lock file names them already (composer_current), nothing is
+# done.
+composer_modules() {
+  if composer_current; then
+    ok "the PEAR modules in $maia_vendor are as files/composer/composer.lock names them"
+    composer_done=1
+    return 0
+  fi
+  if ! composer_tools; then
+    warn "Composer needs git, and PHP's phar and filter extensions, which could not be installed"
+    return 1
+  fi
+  _php=${1:-}
+  if [ -z "$_php" ]; then
+    for _p in php php-8.3 php83; do
+      if command -v "$_p" >/dev/null 2>&1; then _php=$_p; break; fi
+    done
+  fi
+  if [ -z "$_php" ] || ! command -v "$_php" >/dev/null 2>&1; then
+    warn "Composer needs PHP's command line, which is not installed"
+    return 1
+  fi
+  _work=$(mktemp -d /tmp/maia-composer.XXXXXX) || return 1
+  if ! fetch_url "https://github.com/composer/composer/releases/download/$composer_version/composer.phar" \
+      "$_work/composer.phar"; then
+    warn "Composer $composer_version could not be fetched from github.com"
+    rm -rf "$_work"
+    return 1
+  fi
+  _sum=$("$_php" -r 'echo hash_file("sha256", $argv[1]);' "$_work/composer.phar" 2>/dev/null)
+  if [ "$_sum" != "$composer_sha256" ]; then
+    warn "what was fetched from github.com is not Composer $composer_version (its SHA-256 is ${_sum:-unknown})"
+    rm -rf "$_work"
+    return 1
+  fi
+  cp -R files/composer "$_work/project"
+  # no questions, no plugins or scripts of the packages, nothing asked of
+  # Packagist: its lists of packages to block are for making the lock file
+  # (policy, in Composer's own settings, here only); by Git (--prefer-source),
+  # as GitHub limits the archives an address may download through its API in
+  # an hour
+  mkdir "$_work/home"
+  echo '{"config": {"policy": false}}' >"$_work/home/config.json"
+  if ! ( cd "$_work/project" && COMPOSER_ALLOW_SUPERUSER=1 COMPOSER_NO_INTERACTION=1 \
+           COMPOSER_NO_AUDIT=1 COMPOSER_HOME="$_work/home" COMPOSER_CACHE_DIR="$_work/cache" \
+           "$_php" ../composer.phar --no-plugins install --no-dev --prefer-source \
+             --no-scripts --no-progress ) >"$_work/log" 2>&1; then
+    tail -n 15 "$_work/log" >&2
+    warn "Composer could not install the PEAR modules (above)"
+    rm -rf "$_work"
+    return 1
+  fi
+  if grep -q 'lock file is not up to date' "$_work/log"; then
+    warn "files/composer/composer.lock is not up to date with composer.json: what it names is installed"
+  fi
+  _v=$_work/project/vendor
+  # Git's own data, and what no page loads
+  find "$_v" -name .git -prune -exec rm -rf {} +
+  rm -rf "$_v"/pear/*/tests "$_v"/pear/*/docs "$_v"/pear/*/examples
+  # each file Maia loads from them is found there
+  if ! "$_php" -r '
+      require $argv[1] . "/autoload.php";
+      $v = realpath($argv[1]) . "/";
+      foreach (array("PEAR.php", "Log.php", "Mail/mimeDecode.php", "Pager/Pager.php",
+               "Net/Socket.php", "Net/SMTP.php", "Auth/SASL.php", "Net/POP3.php",
+               "Net/IMAP.php") as $f) {
+          $p = stream_resolve_include_path($f);
+          if ($p === false || strpos(realpath($p), $v) !== 0) {
+              echo "$f ";
+          }
+      }' "$_v" >"$_work/check" 2>&1 || [ -s "$_work/check" ]; then
+    warn "Composer's modules do not have: $(cat "$_work/check")"
+    rm -rf "$_work"
+    return 1
+  fi
+  _dir=$(dirname "$maia_vendor")
+  rm -rf "$maia_vendor.new" "$maia_vendor.old"
+  if ! mkdir -p "$_dir" || ! cp -R "$_v" "$maia_vendor.new"; then
+    warn "the PEAR modules could not be copied to $maia_vendor"
+    rm -rf "$maia_vendor.new" "$_work"
+    return 1
+  fi
+  chmod -R u=rwX,go=rX "$maia_vendor.new"
+  if [ -d "$maia_vendor" ]; then mv "$maia_vendor" "$maia_vendor.old"; fi
+  mv "$maia_vendor.new" "$maia_vendor"
+  rm -rf "$maia_vendor.old"
+  cp "$_work/project/composer.json" "$_work/project/composer.lock" "$_dir/"
+  rm -rf "$_work"
+  ok "the PEAR modules are installed with Composer, in $maia_vendor"
+  composer_done=1
+}
+
+# composer_fallback TEXT: after composer_modules could not install the PEAR
+# modules, says (TEXT) what is done instead. With MAIA_COMPOSER_REQUIRED=1,
+# for tests that show where Composer does not work, that is a failure: it
+# returns non-zero, and nothing is done instead.
+composer_fallback() {
+  if [ "${MAIA_COMPOSER_REQUIRED:-0}" = 1 ]; then
+    fail "Composer did not install the PEAR modules, and MAIA_COMPOSER_REQUIRED=1"
+    return 1
+  fi
+  warn "$1"
+}
+
+# mimedecode_fixed DIR: Mail_mimeDecode as PHP 8 needs it, in the folder DIR
+# of the PEAR modules: Maia's copy (files/composer/mail-mimedecode) replaces
+# the file PEAR's installer or the system's package put there, which is kept
+# as Mail/mimeDecode.php-orig
+mimedecode_fixed() {
+  _m=$1/Mail/mimeDecode.php
+  if [ -z "$1" ] || [ ! -f "$_m" ]; then
+    warn "Mail_mimeDecode is not installed: $_m is not there"
+    return 1
+  fi
+  [ -f "$_m-orig" ] || cp -p "$_m" "$_m-orig"
+  cp files/composer/mail-mimedecode/Mail/mimeDecode.php "$_m" \
+    && ok "Mail_mimeDecode has its fix for PHP 8, in $1"
+}
+
+# pear_modules [-c PEAR] MODULE...: the PEAR modules the web interface loads,
+# with Composer (composer_modules); when that can not be done, from
+# files/pear with PEAR's installer instead (pear_shipped, which takes the
+# same arguments), and Mail_mimeDecode fixed for PHP 8 (mimedecode_fixed)
+pear_modules() {
+  composer_modules && return 0
+  composer_fallback "the PEAR modules are installed from files/pear instead, with PEAR's installer" \
+    || return 1
+  _pear=pear
+  if [ "$1" = -c ]; then _pear=$2; fi
+  pear_shipped "$@"
+  _rc=$?
+  "$_pear" list
+  mimedecode_fixed "$("$_pear" config-get php_dir 2>/dev/null)" || _rc=1
+  return $_rc
+}

@@ -128,7 +128,7 @@ web_missing() {
     rm -rf "$tmp/web-check"
     mkdir -p "$tmp/web-check/admin"
     cp php/admin/configtest.php "$tmp/web-check/admin/"
-    cp php/encrypt.php "$tmp/web-check/"
+    cp php/encrypt.php php/autoload.php "$tmp/web-check/"
     cp "$1" "$tmp/web-check/config.php"
     # On OpenBSD the web interface runs chrooted in /var/www, where its
     # include path names the copies of the PEAR modules and Smarty

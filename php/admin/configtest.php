@@ -130,6 +130,9 @@ function print_row($left, $right, $err = OK)
 </td></tr>
 <?php
 
+// the PEAR modules, where Composer installed them (as core.php has them)
+@include_once dirname(__FILE__) . "/../autoload.php";
+
 if(!@include_once "../config.php") {
     print_row('config.php', 'config.php file not setup', ERROR);
 }
@@ -385,7 +388,20 @@ function pear_installed($version)
     return $version !== null ? $version : "installed, version not known";
 }
 
-$pear_missing = " Running Maia's upgrade (upgrade/maia-upgrade.sh) installs it from files/pear in Maia's source.";
+$pear_missing = " Running Maia's upgrade (upgrade/maia-upgrade.sh) installs it, with Composer from files/composer in Maia's source.";
+
+    // where the PEAR modules come from: Composer's folder, when autoload.php
+    // found Composer's loader in one of its places, or else PHP's include
+    // path as it is set (PEAR's own installer, or the system's packages)
+$result = "PHP's include path: " . htmlspecialchars(ini_get("include_path"));
+try {
+    if (class_exists('Composer\Autoload\ClassLoader', false)) {
+        $loader = new ReflectionClass('Composer\Autoload\ClassLoader');
+        $result = "Composer, in " . htmlspecialchars(dirname(dirname($loader->getFileName())));
+    }
+} catch (Throwable $e) {
+}
+    print_row("PEAR modules from", $result, OK);
 
     // PEAR
 list($found, $version) = pear_module("PEAR.php", "PEAR", array("pear/pear-core-minimal", "pear/pear"));
@@ -399,7 +415,7 @@ if (!$found) {
     print_row("PEAR", $result, $status);
 
     // PEAR::Mail_mimeDecode
-list($found, $version) = pear_module("Mail/mimeDecode.php", "Mail_mimeDecode", array("pear/mail_mime-decode"));
+list($found, $version) = pear_module("Mail/mimeDecode.php", "Mail_mimeDecode", array("maia/mail-mimedecode", "pear/mail_mime-decode"));
 if (!$found) {
     $result = "Not installed.  This PHP extension is required to decode " .
               "MIME-structured e-mail." . $pear_missing;

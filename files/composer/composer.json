@@ -1,0 +1,54 @@
+{
+    "description": "The PEAR modules Maia Mailguard's web interface loads. composer.lock holds the exact version and Git commit of each; Maia's installers and its upgrade install from it (README.txt).",
+    "require": {
+        "maia/mail-mimedecode": "1.5.6",
+        "pear/auth_sasl": "1.2.0",
+        "pear/log": "1.14.6",
+        "pear/net_imap": "1.1.4",
+        "pear/net_pop3": "1.3.8",
+        "pear/net_smtp": "1.12.2",
+        "pear/net_socket": "1.2.2",
+        "pear/pager": "2.5.0"
+    },
+    "repositories": [
+        {
+            "type": "path",
+            "url": "mail-mimedecode",
+            "options": {
+                "symlink": false,
+                "reference": "config"
+            }
+        },
+        {
+            "type": "package",
+            "package": {
+                "name": "pear/net_pop3",
+                "version": "1.3.8",
+                "description": "PEAR's Net_POP3, which Packagist does not carry: release 1.3.8, the newest commit of PEAR's own repository",
+                "source": {
+                    "type": "git",
+                    "url": "https://github.com/pear/Net_POP3.git",
+                    "reference": "54004b2c6ec868e32539878d81a4ac98f94437fc"
+                },
+                "require": {
+                    "pear/net_socket": "*",
+                    "pear/pear_exception": "*"
+                },
+                "include-path": [
+                    "./"
+                ],
+                "autoload": {
+                    "psr-0": {
+                        "Net": "./"
+                    }
+                }
+            }
+        }
+    ],
+    "config": {
+        "allow-plugins": false,
+        "notify-on-install": false,
+        "preferred-install": "source",
+        "sort-packages": true
+    }
+}

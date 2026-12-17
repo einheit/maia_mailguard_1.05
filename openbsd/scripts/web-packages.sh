@@ -10,10 +10,13 @@
 # while it runs has to be in there. PHP's extensions are loaded before the
 # chroot, from the packages. The rest gets copies inside it:
 #
-#   /var/www/usr/local/share/pear  the PEAR modules, a copy of
-#                                /usr/local/share/pear, where pear installs
-#                                them: at the same path inside the chroot,
-#                                PEAR finds its registry there too
+#   /var/www/maia-php/vendor     the PEAR modules, installed with Composer
+#                                (/maia-php/vendor in the chroot)
+#   /var/www/usr/local/share/pear  PEAR's own folder, a copy of
+#                                /usr/local/share/pear: the PEAR modules
+#                                when Composer could not install them, at
+#                                the same path inside the chroot, where PEAR
+#                                finds its registry too
 #   /var/www/maia-php/Smarty     Smarty 3, from files/
 #   /var/www/var/htmlpurifier    HTML Purifier, from files/: mime.php loads
 #                                it from /var/htmlpurifier
@@ -44,26 +47,14 @@ install_web_packages() {
   ok "the extensions are turned on: $php_extensions"
 
   stage "Installing the PEAR modules"
-  # from files/pear, without the network: PEAR is discontinued and
-  # pear.php.net is a static archive (pear_shipped, in installer-lib.sh)
-  pear_shipped Mail Mail_Mime Mail_mimeDecode Pager Net_Socket Net_SMTP \
+  # with Composer, from files/composer/composer.lock, into
+  # /var/www/maia-php/vendor, inside the chroot; when that can not be done,
+  # from files/pear, without the network (pear_modules, in installer-lib.sh)
+  pear_modules Mail Mail_Mime Mail_mimeDecode Pager Net_Socket Net_SMTP \
     Auth_SASL Log-1.13.3 Net_POP3 Net_IMAP Numbers_Roman Numbers_Words-0.18.2 \
     Math_BigInteger
-  pear list
   pear_dir=$(pear config-get php_dir 2>/dev/null)
   [ -d "$pear_dir" ] || pear_dir=/usr/local/share/pear
-  # Mail_mimeDecode as PHP 8 needs it (as linux/scripts/fixup-Mail_mimeDecode.sh)
-  if ftp -o /tmp/mimeDecode-fix.tar.gz \
-        https://github.com/jdimeglio/mimeDecode-fix-PHP8/archive/HEAD.tar.gz \
-      && tar -C /tmp -xzf /tmp/mimeDecode-fix.tar.gz; then
-    [ -f "$pear_dir/Mail/mimeDecode.php-orig" ] \
-      || cp -p "$pear_dir/Mail/mimeDecode.php" "$pear_dir/Mail/mimeDecode.php-orig"
-    cp /tmp/mimeDecode-fix-PHP8-*/mimeDecode.php "$pear_dir/Mail/"
-    ok "Mail_mimeDecode has its fix for PHP 8"
-  else
-    warn "Mail_mimeDecode's fix for PHP 8 could not be fetched"
-  fi
-  rm -rf /tmp/mimeDecode-fix.tar.gz /tmp/mimeDecode-fix-PHP8-*
 
   stage "Putting what PHP loads inside its chroot, /var/www"
   install -d -m 755 /var/www/maia-php /var/www/var "/var/www$(dirname "$pear_dir")"
