@@ -176,6 +176,8 @@ if [ $DB_INST -eq 1 ]; then
   echo "creating maia database..."
   yum install -y mariadb-server
   systemctl enable mariadb.service
+  # rows as large as the messages maiad keeps (installer-lib.sh)
+  db_packet_conf /etc/my.cnf.d/maia.cnf
   systemctl start mariadb.service
   mysqladmin create maia
   maia-grants.sh
@@ -190,6 +192,7 @@ if [ $DB_INST -eq 1 ]; then
     fail "problem importing maia schema - db needs attention"
     needs_attention
   fi
+  db_packet_check mysql
 fi
 
 ok "stage 1 complete"

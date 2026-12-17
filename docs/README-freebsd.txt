@@ -167,6 +167,17 @@ names it already; it keeps rc.conf as it was, as rc.conf-save-<number>:
 - MySQL 8.4, when the database is installed here (mysql84-server), and
   not MariaDB as on the other platforms: the database maia, utf8mb4, and
   the account maia, with the tables from files/maia-mysql-freebsd.sql.
+- Message size: Postfix takes messages of up to 25 MB (message_size_limit
+  in /usr/local/etc/postfix/main.cf, where main.cf sets none of its own),
+  as maiad does (maia_config.size_limit, on the web interface's System
+  Configuration page; oversize_policy says what becomes of larger ones).
+  maiad keeps a quarantined message whole, in one row, and takes none
+  larger than the database server's max_allowed_packet, less 1024 bytes.
+  MySQL 8.4 installed here has it at 64 MB, MySQL's own default. A
+  database server elsewhere needs max_allowed_packet = 64M, under
+  [mysqld]; configtest.pl says when it is below maiad's limit. While maiad
+  scans a large message, its process takes many times the message's size
+  in memory: some 225 MB for 16 MB.
 
 
 The web interface

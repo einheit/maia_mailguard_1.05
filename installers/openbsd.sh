@@ -141,6 +141,8 @@ if [ "$db_install" = 1 ]; then
   if [ ! -d /var/mysql/mysql ]; then
     mariadb-install-db >/dev/null || { fail "mariadb-install-db failed"; needs_attention; }
   fi
+  # rows as large as the messages maiad keeps (installer-lib.sh)
+  db_packet_conf /etc/my.cnf
   rcctl enable mysqld
   rcctl start mysqld
   _n=0
@@ -171,6 +173,7 @@ SQL
     fail "the tables could not be created"
     needs_attention
   fi
+  db_packet_check mysql_root
 fi
 
 stage "Fetching the SpamAssassin rules"
@@ -196,6 +199,8 @@ postconf -e inet_interfaces=all
 postconf -e "myhostname=$fqdn"
 postconf -e "mydomain=$domain"
 postconf -e "content_filter=maia:[127.0.0.1]:10024"
+# messages of up to 25 MB, as maiad takes
+pf_message_size postconf
 # the web interface's mail (PEAR Mail) may come without a Message-ID
 postconf -e always_add_missing_headers=yes
 [ -n "$relay" ] && postconf -e "relayhost=$relay"

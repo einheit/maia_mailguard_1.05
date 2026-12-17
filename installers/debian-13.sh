@@ -174,10 +174,13 @@ DB_INST=`expr $DBINST`
 if [ $DB_INST -eq 1 ]; then
   echo "creating maia database..."
   # suppress dialog boxes during mysql install -
+  # max_allowed_packet: rows as large as the messages maiad keeps
+  # (installer-lib.sh)
   apt install -q -y -o Dpkg::Options::="--force-confdef" -o Dpkg::Options::="--force-confold"  \
   mariadb-server && \
   sleep 1 && \
-  systemctl start mysql && \
+  db_packet_conf /etc/mysql/mariadb.conf.d/90-maia.cnf && \
+  systemctl restart mysql && \
   sleep 1 && \
   mysqladmin create maia && \
   sleep 1 && \
@@ -193,6 +196,7 @@ if [ $DB_INST -eq 1 ]; then
     fail "problem importing maia schema - you will need to set up the DB"
     needs_attention
   fi
+  db_packet_check mysql
 fi
 
 ok "stage 1 complete"

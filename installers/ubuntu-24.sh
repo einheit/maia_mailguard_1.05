@@ -174,7 +174,9 @@ if [ $DB_INST -eq 1 ]; then
   echo "creating maia database..."
   # suppress dialog boxes during mysql install -
   apt install -q -y -o Dpkg::Options::="--force-confdef" -o Dpkg::Options::="--force-confold" mariadb-server
-  systemctl start mysql
+  # rows as large as the messages maiad keeps (installer-lib.sh)
+  db_packet_conf /etc/mysql/mariadb.conf.d/90-maia.cnf
+  systemctl restart mysql
   mysqladmin create maia
   maia-grants.sh
   status=$?
@@ -188,6 +190,7 @@ if [ $DB_INST -eq 1 ]; then
     fail "problem importing maia schema - db needs attention"
     needs_attention
   fi
+  db_packet_check mysql
 fi
 
 ok "stage 1 complete"

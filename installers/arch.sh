@@ -168,11 +168,14 @@ if [ $DB_INST -eq 1 ]; then
   # mariadb, not mariadb-lts: the Perl DBD packages need mariadb-libs, which
   # mariadb-lts's libraries conflict with
   # mariadb-install-db makes anonymous accounts, which MariaDB prefers to
-  # maia's own when maia connects from localhost; they are dropped
+  # maia's own when maia connects from localhost; they are dropped.
+  # max_allowed_packet: rows as large as the messages maiad keeps
+  # (installer-lib.sh)
   pacman -S --noconfirm mariadb && \
   sleep 1 && \
   mariadb-install-db --user=mysql --basedir=/usr --datadir=/var/lib/mysql --skip-test-db && \
   sleep 1 && \
+  db_packet_conf /etc/my.cnf.d/maia.cnf && \
   systemctl enable --now mariadb && \
   sleep 1 && \
   mariadb -N -e "SELECT CONCAT('DROP USER ''''@''', Host, ''';') FROM mysql.user WHERE User = ''" | mariadb && \
@@ -191,6 +194,7 @@ if [ $DB_INST -eq 1 ]; then
     fail "problem importing maia schema - you will need to set up the DB"
     needs_attention
   fi
+  db_packet_check mysql
 fi
 
 ok "stage 1 complete"

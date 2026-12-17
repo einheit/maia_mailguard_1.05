@@ -206,7 +206,7 @@ CREATE TABLE maia_config (
    reporter_sitename			varchar(255),
    reporter_username			varchar(50),
    reporter_password			varchar(50),
-   size_limit				int unsigned DEFAULT '1000000',
+   size_limit				int unsigned DEFAULT '26214400', -- 25 MB
    oversize_policy			char(1) DEFAULT 'B' NOT NULL, -- 'P', 'B'
    sa_score_set				int unsigned DEFAULT '0' NOT NULL,
    key_file				varchar(255) DEFAULT 'blowfish.key',
