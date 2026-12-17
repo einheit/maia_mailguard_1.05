@@ -176,6 +176,25 @@ if (array_key_exists('token', $_GET)
         exit;
     }
 
+    /*
+     * rescued(): Releases one message with rescue_item(). True when it was
+     *            delivered, or was only labeled and needed no delivery. When
+     *            it could not be delivered the message stays where it is, and
+     *            rescue_item()'s error is added to the page's message instead
+     *            of counting it as rescued.
+     */
+    function rescued($euid, $mail_id, &$message)
+    {
+        $result = rescue_item($euid, $mail_id);
+        if (strncmp($result, "2", 1) == 0) {
+            return true;
+        }
+        // (the error can hold the mail server's own words; the language
+        // files' entities are kept)
+        $message .= htmlspecialchars($result, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8', false) . "<br>";
+        return false;
+    }
+
         $message = "";
     switch($type) {
 case "ham":  //Ok, this isn't really "releasing", but the logic is the same.
@@ -236,8 +255,9 @@ case "spam":
             $message .= $lang[add_address_to_wb_list($euid, $sender, "W")];
             $message .= "<br>";
         }
-              rescue_item($euid, $mail_id);
-              $rescued++;
+              if (rescued($euid, $mail_id, $message)) {
+                  $rescued++;
+              }
     }
           update_mail_stats($euid, "suspected_spam");
     if ($rescued > 0) {
@@ -269,8 +289,9 @@ case "virus":
             $message .= $lang[add_address_to_wb_list($euid, $sender, "W")];
             $message .= "<br>";
         }
-        rescue_item($euid, $mail_id);
-        $rescued++;
+        if (rescued($euid, $mail_id, $message)) {
+            $rescued++;
+        }
     }
     if ($rescued > 0) {
         $message .= sprintf($lang['text_viruses_rescued'], $rescued) . ".<br>";
@@ -302,8 +323,9 @@ case "attachment":
             $message .= $lang[add_address_to_wb_list($euid, $sender, "W")];
             $message .= "<br>";
         }
-        rescue_item($euid, $mail_id);
-        $rescued++;
+        if (rescued($euid, $mail_id, $message)) {
+            $rescued++;
+        }
     }
     if ($rescued > 0) {
         $message .= sprintf($lang['text_attachments_rescued'], $rescued) . ".<br>";
@@ -334,8 +356,9 @@ case "header":
             $message .= $lang[add_address_to_wb_list($euid, $sender, "W")];
             $message .= "<br>";
         }
-        rescue_item($euid, $mail_id);
-        $rescued++;
+        if (rescued($euid, $mail_id, $message)) {
+            $rescued++;
+        }
     }
     if ($rescued > 0) {
         $message .= sprintf($lang['text_headers_rescued'], $rescued) . ".<br>";
