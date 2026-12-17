@@ -1616,6 +1616,19 @@ filter_left() {
     echo "interface sends its own mail through 127.0.0.1:10025, which is not filtered):"
     echo "  ${pf_sbin:+$pf_sbin/}postconf -X content_filter && ${pf_sbin:+$pf_sbin/}postfix reload"
 }
+# netbsd_postfix_left: on NetBSD with pkgsrc's Postfix (the installer's
+# since 1.0.6), root's PATH finds NetBSD's own postconf, postqueue and
+# postfix first, which work on /etc/postfix, not in use: said, so the admin
+# runs pkgsrc's by their path (docs/README-netbsd.txt)
+netbsd_postfix_left() {
+    [ "$OS" = netbsd ] && [ "${pf_sbin:-}" = /usr/pkg/sbin ] || return 0
+    echo
+    echo "Postfix is pkgsrc's, in /usr/pkg/etc/postfix. root's PATH finds NetBSD's"
+    echo "own postconf, postqueue and postfix first, in /usr/sbin, which work on"
+    echo "/etc/postfix, not in use: run pkgsrc's by their path, such as"
+    echo "  /usr/pkg/sbin/postconf, /usr/pkg/sbin/postqueue -p, /usr/pkg/sbin/postfix reload"
+    echo "(docs/README-netbsd.txt)."
+}
 # imap_left: the web interface checks logins against an IMAP server
 # ($auth_method "imap" in config.php), now with Maia's own IMAP client
 # (files/composer/net-imap). It connects to the server as a login would, and
@@ -1718,6 +1731,7 @@ if [ "$backup_made" = 0 ]; then
     filter_left
     clamd_socket_left
     imap_left
+    netbsd_postfix_left
     if [ -s "$tmp/pending" ]; then
         echo
         warn "These are still waiting for their .pkgnew to be merged in:"
@@ -1761,6 +1775,7 @@ say_web_left
 filter_left
 clamd_socket_left
 imap_left
+netbsd_postfix_left
 [ "$enable_change" = enable ] && echo "maiad is set to start at boot now."
 [ "$enable_change" = disable ] && echo "maiad is no longer set to start at boot."
 if [ "$from_package" = 1 ]; then

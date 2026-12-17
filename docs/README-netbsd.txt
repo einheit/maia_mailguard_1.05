@@ -189,14 +189,26 @@ After a pkgsrc upgrade of one of those packages, compare its script in
   /etc/postfix is not carried over: set it again in /usr/pkg/etc/postfix.
   Postfix hands mail to maiad on 127.0.0.1:10024 and takes it back on
   127.0.0.1:10025, as on the other platforms (the maia_config lines in
-  /usr/pkg/etc/postfix/master.cf). Mind that /usr/pkg/sbin comes first in
-  root's PATH: postconf and postfix there are pkgsrc's.
+  /usr/pkg/etc/postfix/master.cf).
+
+  Mind root's PATH: NetBSD's /root/.profile puts the base system first
+  (/sbin:/usr/sbin:/bin:/usr/bin:/usr/pkg/sbin:/usr/pkg/bin), so postconf,
+  postqueue and postfix are NetBSD's own, in /usr/sbin, which work on
+  /etc/postfix and its Postfix, not the one running. Run pkgsrc's by their
+  path, or put /usr/pkg/sbin first in root's PATH:
+
+    /usr/pkg/sbin/postconf message_size_limit
+    /usr/pkg/sbin/postqueue -p
+    /usr/pkg/sbin/postfix reload
+
+  sendmail, mailq and newaliases go through /etc/mailer.conf, so they are
+  pkgsrc's already.
 
   An install from before 1.0.6 set up NetBSD's own Postfix, in
   /etc/postfix, and the upgrade leaves it so: it looks at the Postfix
   /etc/mailer.conf names. Installing pkgsrc's Postfix by hand without
-  the steps above leaves NetBSD's own running, and postconf, from
-  /usr/pkg/sbin, then changes a main.cf that is not in use.
+  the steps above leaves NetBSD's own running, and /usr/pkg/sbin/postconf
+  then changes a main.cf that is not in use.
 - clamd listens on /var/clamav/clamd.sock, set in /usr/pkg/etc/clamd.conf,
   in the clamav group, mode 660 (LocalSocketGroup, LocalSocketMode). maiad
   is started as root and keeps only the groups maiad.conf's $daemon_group
