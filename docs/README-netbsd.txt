@@ -101,14 +101,15 @@ what pkg_add said. The rest:
 - The PEAR modules the web interface loads, with Composer, from
   files/composer/composer.lock (files/composer/README.txt), in
   /var/lib/maia/vendor: Mail_mimeDecode (Maia's own copy, fixed for PHP 8),
-  Pager, Net_Socket, Net_SMTP, Auth_SASL, Log, Net_POP3 and Net_IMAP, and
-  what these need. Composer and the modules come from github.com, and git is
-  installed for it. Should that fail, they come from the copies shipped in
-  files/pear instead (pear.php.net is only an archive now;
-  files/pear/README.txt), with pear install --offline: Mail, Mail_Mime,
-  Mail_mimeDecode, Pager, Net_Socket, Net_SMTP, Auth_SASL, Log, Net_POP3,
-  Net_IMAP, Numbers_Roman, Numbers_Words and Math_BigInteger, and what these
-  need, with Maia's copy of Mail_mimeDecode.
+  Pager, Net_Socket, Net_SMTP, Auth_SASL, Log, Net_POP3, Maia's own IMAP
+  client in place of PEAR's Net_IMAP, and what these need. Composer and the
+  modules come from github.com, and git is installed for it. Should that
+  fail, they come from the copies shipped in files/pear instead
+  (pear.php.net is only an archive now; files/pear/README.txt), with pear
+  install --offline: Mail, Mail_Mime, Mail_mimeDecode, Pager, Net_Socket,
+  Net_SMTP, Auth_SASL, Log, Net_POP3, Numbers_Roman, Numbers_Words and
+  Math_BigInteger, and what these need, with Maia's copies of
+  Mail_mimeDecode and of its IMAP client.
 - Smarty 3.1.34 and HTML Purifier 4.18.0, from files/ in the source tree.
 - mcrypt: pkgsrc has no PHP mcrypt extension. phpseclib and its
   mcrypt_compat, fetched from GitHub, go in PEAR's folder and take its

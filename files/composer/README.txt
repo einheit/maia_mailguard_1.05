@@ -10,6 +10,8 @@ in each platform's scripts/installer-lib.sh):
                     they need in turn
   mail-mimedecode/  Mail_mimeDecode as PHP 8 needs it (below): a Composer
                     package of its own, which composer.json points at here
+  net-imap/         Maia's IMAP client, in place of PEAR's Net_IMAP
+                    (below): a package of its own too
 
 PEAR is discontinued, and pear.php.net is a static archive. The modules are
 Composer packages in PEAR's own repositories on GitHub. Net_POP3, which
@@ -45,7 +47,8 @@ from". The upgrade installs them again when this lock file differs from the
 copy beside vendor.
 
 When Composer can not install them, the installers install the copies in
-files/pear instead, with PEAR's installer (files/pear/README.txt). The
+files/pear instead, with PEAR's installer (files/pear/README.txt), and
+Maia's copies of Mail_mimeDecode and of its IMAP client. The
 FreeBSD installers have FreeBSD's packages of them installed besides. With
 MAIA_COMPOSER_REQUIRED=1 in the environment, for tests, that is a failure
 instead.
@@ -65,6 +68,29 @@ Its licence (BSD, three clauses) is in its header. When it is changed, it
 needs a new "version" in mail-mimedecode/composer.json and in composer.json,
 and the lock file made again: hosts whose modules are as the lock file
 names them already keep theirs.
+
+Net_IMAP
+--------
+
+auth_imap() loads Net/IMAP.php and uses the class Net_IMAP in it: its
+constructor, login() and disconnect(). PEAR's Net_IMAP releases are not
+used any more: 1.1.3 and earlier can not connect under PHP 8, and 1.1.4 can
+hang when a STARTTLS handshake fails. net-imap/Net/IMAP.php is Maia's own
+IMAP client, with just that, needing PEAR.php alone. It connects with TLS
+from the start (ssl:// on port 993) or with STARTTLS, checks the server's
+certificate, sends no password over a connection that is not encrypted,
+and gives up after a time; its header lists the optional settings in
+config.php it reads. It comes from the Maia Docker images
+(github.com/tognet/maiamailguard-docker, web/Net_IMAP.php at commit
+b018b7f865255371e2cd9f447bfade57c39f584f):
+
+  SHA-256 ff7012d59f5d5a9ccdfd2eaf0363d08183f24c3c1bbe58dce345c3e933d95e81
+
+When the installers fall back to files/pear, they put Maia's copies of
+Mail_mimeDecode and of the IMAP client in PEAR's folder (maia_copies, in
+installer-lib.sh), keeping a file of PEAR's there as Net/IMAP.php-orig.
+Changed, it needs a new "version" in net-imap/composer.json and in
+composer.json, and the lock file made again, as Mail_mimeDecode does.
 
 Making the lock file again
 --------------------------

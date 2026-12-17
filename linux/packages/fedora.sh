@@ -86,7 +86,7 @@ install_web_packages() {
   # with Composer, from files/composer/composer.lock; when that can not be
   # done, from files/pear, without the network (pear_modules, in
   # installer-lib.sh)
-  pear_modules Auth_SASL Log-1.13.3 Mail_Mime Mail_mimeDecode Net_Socket Net_SMTP Pager Numbers_Roman Numbers_Words-0.18.2 Net_POP3 Net_IMAP
+  pear_modules Auth_SASL Log-1.13.3 Mail_Mime Mail_mimeDecode Net_Socket Net_SMTP Pager Numbers_Roman Numbers_Words-0.18.2 Net_POP3
 
   # install html purifier separately -
   tar -C /var -xvf files/htmlpurifier-4.18.0.tar.gz

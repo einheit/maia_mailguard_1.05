@@ -51,7 +51,7 @@ install_web_packages() {
   # /var/www/maia-php/vendor, inside the chroot; when that can not be done,
   # from files/pear, without the network (pear_modules, in installer-lib.sh)
   pear_modules Mail Mail_Mime Mail_mimeDecode Pager Net_Socket Net_SMTP \
-    Auth_SASL Log-1.13.3 Net_POP3 Net_IMAP Numbers_Roman Numbers_Words-0.18.2 \
+    Auth_SASL Log-1.13.3 Net_POP3 Numbers_Roman Numbers_Words-0.18.2 \
     Math_BigInteger
   pear_dir=$(pear config-get php_dir 2>/dev/null)
   [ -d "$pear_dir" ] || pear_dir=/usr/local/share/pear
