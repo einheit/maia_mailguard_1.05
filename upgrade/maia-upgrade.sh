@@ -1699,6 +1699,60 @@ clamd_socket_left() {
     echo "Have maiad keep the $_cg group too (\$daemon_group in maiad.conf):"
     echo "  perl -pi -e 's/^\\\$daemon_group\\s*=.*/\\\$daemon_group = \\x27$_first $_cg\\x27;/' $conf_dir/maiad.conf && $_mr"
 }
+# size_left: maiad treats mail larger than maia_config.size_limit as
+# oversized: it is bounced, or passed on unscanned (oversize_policy). Before
+# 1.0.6 a new install set that limit to 1 MB, while Postfix takes 10 MB (its
+# own default) or more; a new install sets both to 25 MB now. maiad also
+# takes no message larger than the MySQL or MariaDB server's
+# max_allowed_packet, less 1024 bytes, as it keeps a quarantined message in
+# one row (MariaDB's default is 16 MB). Said where Postfix here takes larger
+# mail than maiad, or where the database server is what limits maiad. Not
+# changed: the limits are the site's.
+size_left() {
+    [ "${has_scanner:-0}" = 1 ] && [ -f "${db_conf:-}" ] || return 0
+    command -v postconf >/dev/null 2>&1 || return 0
+    _pf=$(postconf -h message_size_limit 2>/dev/null)
+    case "$_pf" in ''|*[!0-9]*) return 0 ;; esac
+    _db=$(perl -MDBI -e '
+        our ($dsn, $username, $password); do $ARGV[0];
+        my $dbh = DBI->connect($dsn, $username, $password, {PrintError => 0, RaiseError => 0})
+            or exit 1;
+        my ($limit, $policy) = $dbh->selectrow_array(
+            "SELECT size_limit, oversize_policy FROM maia_config WHERE id = 0") or exit 1;
+        my $packet = "";
+        ($packet) = $dbh->selectrow_array(q{SELECT @@max_allowed_packet})
+            if $dsn =~ /^dbi:(mysql|mariadb):/i;
+        print join(" ", $limit // "", $policy // "", $packet // ""), "\n";' "$db_conf" 2>/dev/null) || return 0
+    set -- $_db
+    _limit=${1:-}; _policy=${2:-}; _packet=${3:-}
+    case "$_limit" in ''|*[!0-9]*) return 0 ;; esac
+    case "$_packet" in *[!0-9]*) _packet= ;; esac
+    _takes=$_limit
+    if [ -n "$_packet" ] && [ "$_limit" -gt "$_packet" ]; then
+        _takes=$((_packet - 1024))
+        echo
+        warn "maiad takes no message larger than $_takes bytes: the database server's"
+        warn "max_allowed_packet, $_packet, is below maiad's size limit, $_limit"
+        warn "(maia_config.size_limit)."
+        echo "Set max_allowed_packet = 64M on the database server, under [mysqld], and"
+        echo "restart it."
+    fi
+    [ "$_limit" -lt "$_pf" ] || return 0
+    case "$_policy" in
+    [pP]) _what="passed on unscanned" ;;
+    *) _what="bounced" ;;
+    esac
+    echo
+    warn "Postfix here takes messages of up to $_pf bytes (message_size_limit),"
+    warn "maiad up to $_takes: those in between are $_what (oversize_policy)."
+    echo "A new install sets both to 25 MB. To have maiad take as much as Postfix, set"
+    echo "its size limit on the web interface's System Configuration page, or:"
+    echo "  UPDATE maia_config SET size_limit = $_pf WHERE id = 0;"
+    if [ -n "$_packet" ] && [ "$_pf" -gt "$_packet" ]; then
+        echo "with max_allowed_packet on the database server at least $((_pf + 1024)) bytes."
+    fi
+    return 0
+}
 say_web_left() {
     if [ -n "$web_held" ]; then
         warn "The web interface in $web_held was left as it is: $web_hold."
@@ -1716,6 +1770,7 @@ if [ "$backup_made" = 0 ]; then
     ok "nothing needed changing: this host already has this version"
     say_web_left
     filter_left
+    size_left
     clamd_socket_left
     imap_left
     if [ -s "$tmp/pending" ]; then
@@ -1759,6 +1814,7 @@ if [ "$web_converted" = 1 ]; then
 fi
 say_web_left
 filter_left
+size_left
 clamd_socket_left
 imap_left
 [ "$enable_change" = enable ] && echo "maiad is set to start at boot now."

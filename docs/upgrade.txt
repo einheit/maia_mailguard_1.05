@@ -108,6 +108,19 @@ What it does
 
    The daemon account maiad.conf names, and its home, stay as they are.
 
+   The size of mail maiad and Postfix take stays as the site has it. A new
+   install sets both to 25 MB (maia_config.size_limit, and Postfix's
+   message_size_limit), and a MariaDB server it installs takes rows of up
+   to 64 MB (max_allowed_packet): maiad keeps a quarantined message whole,
+   in one row, and takes none larger than max_allowed_packet, less 1024
+   bytes. Before 1.0.6 a new install set maiad's limit to 1 MB, while
+   Postfix takes 10 MB, its own default, or more: maiad bounces the mail in
+   between, or passes it on unscanned (oversize_policy). Where Postfix here
+   takes larger mail than maiad, or the database server's
+   max_allowed_packet is below maiad's limit, the upgrade says so at its
+   end, with how to raise it; the System Configuration page of the web
+   interface sets maiad's limit too.
+
 7. It starts maiad, if the host scans mail, and checks that it answers,
    runs configtest.pl, which reports anything this version needs that is
    not installed (it is stopped after 45 seconds, should it not finish: it
