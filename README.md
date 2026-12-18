@@ -13,6 +13,7 @@ Maia Mailguard 1.0.5 has been confirmed working on the following platforms:
 * Fedora 44,45 ([notes](docs/README-fedora.txt))
 * FreeBSD 14 and 15 ([notes](docs/README-freebsd.txt))
 * OpenBSD 7.9 and 8.0 ([notes](docs/README-openbsd.txt))
+* NetBSD 10 and 11 ([notes](docs/README-netbsd.txt))
 * RHEL 9,10 ([notes](docs/README-rhel-family.txt))
 * Rocky Linux 9,10 ([notes](docs/README-rhel-family.txt))
 * Ubuntu 24.04 ([notes](docs/README-ubuntu.txt))
