@@ -252,6 +252,8 @@ fi
 ok "pkgsrc's Postfix $(pf_conf -h mail_version) takes over from NetBSD's own"
 echo "Its configuration is in $pf_dir; what was set in /etc/postfix is not carried over."
 
+# main.cf as it was, before the changes below, as master.cf's is
+cp -p $pf_dir/main.cf "$pf_dir/main.cf-save-$$"
 pf_conf -e inet_interfaces=all
 pf_conf -e "myhostname=$fqdn"
 pf_conf -e "mydomain=$domain"
