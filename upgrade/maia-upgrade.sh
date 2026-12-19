@@ -965,8 +965,9 @@ layout_check() {
     # and the installer's package lines install it: checked after them
     if [ "$layout" = 1 ] && [ "$1" = first ] && grep -q "Can't locate" "$tmp/layout" \
             && { [ "$pk_scan" = 1 ] || [ "$from_package" = 1 ]; }; then
-        warn "maiadbtool.pl needs a Perl module that is missing: the database's layout is"
-        warn "checked once the missing packages are installed, before anything else changes."
+        warn "maiadbtool.pl needs a Perl module that is missing. The upgrade installs the"
+        warn "missing packages first (under \"What the upgrade does\", below), then checks the"
+        warn "database's layout, before anything else changes."
         if [ "$from_package" = 0 ] && [ "$need_scan" = 0 ]; then
             need_scan=1
             sed -n "s/^\(Can't locate [^ ]*\).*/maiadbtool.pl: \1/p" "$tmp/layout" | head -n 1 >>"$tmp/scan-missing"
@@ -1177,6 +1178,7 @@ if [ "$from_package" = 1 ] || [ "$need_scan" = 1 ]; then
     pkg_after
     [ "$from_package" = 1 ] || nothing="Maia is as it was; the packages installed stay"
     if [ "$need_scan" = 1 ]; then
+        scan_razor=0
         scan_missing "$db_conf"
         if [ ! -s "$tmp/scan-missing" ]; then
             ok "maiad and the scripts have what this version needs"

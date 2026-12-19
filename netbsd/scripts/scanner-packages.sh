@@ -11,8 +11,9 @@
 # /usr/pkg/bin/perl. Both database drivers are installed, so maiad and the
 # scripts work with a MariaDB, MySQL or PostgreSQL database; no database
 # server is. Net::LDAP::LDIF, which maiadbtool.pl needs, comes with
-# p5-perl-ldap. Razor (Razor2::Client::Agent) is not packaged: configtest.pl
-# lists it as missing, but SpamAssassin needs it only for its Razor checks.
+# p5-perl-ldap. Razor (Razor2::Client::Agent), for SpamAssassin's Razor
+# checks, is not packaged: it is built from CPAN (install_razor), as
+# DBD::mysql is.
 #
 # The MySQL driver is the exception. pkgsrc's p5-DBD-mysql is DBD::mysql 5,
 # which works only with MySQL 8.0's client library, and that can not be
@@ -40,6 +41,7 @@ install_scanner_packages() {
     || warn "configtest.pl lists what maiad and the scripts miss"
 
   install_mysql_driver || warn "configtest.pl lists what maiad and the scripts miss"
+  install_razor || warn "configtest.pl lists what maiad and the scripts miss"
 
   stage "Installing maiad's helper programs"
   # 7-Zip: maiad unpacks 7z, xz, lzma, zst and ISO files with it ($sevenzip).
@@ -73,6 +75,35 @@ install_mysql_driver() {
   else
     fail "DBD::mysql could not be built (it needs CPAN, on the Internet):"
     tail -n 15 /tmp/dbd-mysql-build.log
+    return 1
+  fi
+}
+
+# install_razor: Razor2::Client::Agent 2.88 (razor-agents), for
+# SpamAssassin's Razor checks, built from CPAN with cpanm, as pkgsrc has no
+# package of it, unless one that loads is here already. Like DBD::mysql, it
+# needs the base system's compiler, and a newer Perl from pkgsrc needs it
+# built again.
+razor_dist=TODDR/Razor2-Client-Agent-2.88.tar.gz
+install_razor() {
+  stage "Building Razor (Razor2::Client::Agent 2.88) for SpamAssassin"
+  if perl -MRazor2::Client::Agent -e 1 2>/dev/null; then
+    ok "Razor2::Client::Agent $(perl -MRazor2::Client::Version -e 'print $Razor2::Client::Version::VERSION' 2>/dev/null) is here already"
+    return 0
+  fi
+  pkgin_all p5-Digest-SHA1 p5-URI p5-App-cpanminus || return 1
+  if ! command -v cc >/dev/null 2>&1; then
+    fail "there is no C compiler to build Razor with: the base system's comp set"
+    fail "is not installed (sysinst can add it)"
+    return 1
+  fi
+  if cpanm --notest "$razor_dist" >/tmp/razor-build.log 2>&1 \
+      && perl -MRazor2::Client::Agent -e 1 2>/dev/null; then
+    ok "Razor2::Client::Agent 2.88 is built and installed"
+    rm -f /tmp/razor-build.log
+  else
+    fail "Razor could not be built (it needs CPAN, on the Internet):"
+    tail -n 15 /tmp/razor-build.log
     return 1
   fi
 }
