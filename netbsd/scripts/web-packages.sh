@@ -22,7 +22,8 @@ php_version=8.3
 # pkgsrc's gd library is built against (/usr/X11R7/lib/libfreetype.so,
 # libfontconfig.so). PHP's gd extension, which the statistics charts need,
 # can not load without them, and a server installed without the X sets has
-# none. The set is fetched from the NetBSD CDN for this release and machine
+# none. The set is fetched from the NetBSD CDN (netbsd_mirror, in
+# packages-lib.sh) for this release and machine
 # (fetch_url, in installer-lib.sh), checked against the release's SHA512
 # list, and unpacked into /. It holds the X libraries and programs, not an
 # X server, and changes nothing else.
@@ -40,7 +41,7 @@ x11_libraries() {
     return 1
     ;;
   esac
-  _url=https://cdn.netbsd.org/pub/NetBSD/NetBSD-$_rel/$_mach/binary/sets
+  _url=$netbsd_mirror/pub/NetBSD/NetBSD-$_rel/$_mach/binary/sets
   _dir=$(mktemp -d /tmp/xbase.XXXXXX) || return 1
   if ! fetch_url "$_url/SHA512" "$_dir/SHA512"; then
     warn "$_url/SHA512 could not be fetched: the xbase set is not installed, and"
