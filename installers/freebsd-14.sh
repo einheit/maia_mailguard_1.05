@@ -65,6 +65,8 @@ fi
 # the Perl modules, SpamAssassin, maiad's helper programs and ClamAV
 . "./${OS}/scripts/scanner-packages.sh"
 install_scanner_packages
+# a database on another server: do its details reach it? (installer-lib.sh)
+db_reachable
 
 stage "Setting up the vscan account, maiad and its scripts"
 # create vscan account 

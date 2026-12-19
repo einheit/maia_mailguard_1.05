@@ -155,6 +155,150 @@ db_packet_check() {
   esac
 }
 
+# db_try CONF: whether the database details in CONF (a maia.conf: $dsn,
+# $username, $password) reach the database; when they do not, the error
+# goes to stdout
+db_try() {
+  perl -MDBI -e '
+    our ($dsn, $username, $password);
+    my $f = $ARGV[0] =~ m{^\.?/} ? $ARGV[0] : "./$ARGV[0]";
+    do $f;
+    defined $dsn or do { print "no \$dsn in $ARGV[0]\n"; exit 1 };
+    my $dbh = DBI->connect($dsn, $username, $password, {PrintError => 0, RaiseError => 0});
+    if ($dbh) { $dbh->disconnect; exit 0 }
+    print "$DBI::errstr\n";
+    exit 1;' "$1" 2>&1
+}
+
+# db_why CONF ERROR: what the database error ERROR, from the details in CONF
+# (a maia.conf), most likely means, and where those details are
+db_why() {
+  _dsn=$(perl -e 'our $dsn; do($ARGV[0] =~ m{^\.?/} ? $ARGV[0] : "./$ARGV[0]"); print $dsn // ""' "$1" 2>/dev/null)
+  _drv=$(echo "$_dsn" | sed -n 's/^[Dd][Bb][Ii]:\([A-Za-z]*\):.*/\1/p' | tr '[:upper:]' '[:lower:]')
+  # the host: host=NAME, or the DBI:mysql:DB:HOST:PORT form
+  _host=$(echo "$_dsn" | sed -n 's/.*host=\([^;]*\).*/\1/p')
+  [ -n "$_host" ] || _host=$(echo "$_dsn" | awk -F: '{ print $4 }')
+  [ -n "$_host" ] || _host=localhost
+  case "$OS" in
+  freebsd) _svc="service mysql-server status (or service postgresql status)" ;;
+  openbsd) _svc="rcctl check mysqld (or rcctl check postgresql)" ;;
+  netbsd) _svc="/etc/rc.d/mariadb status (or /etc/rc.d/pgsql status)" ;;
+  *) _svc="systemctl status mariadb (or mysql, or postgresql)" ;;
+  esac
+  warn "the database can not be reached with the details in $1 ($_dsn):"
+  echo "  $2" | head -n 3
+  case "$2" in
+  *"through socket"*|*"Can't connect to local"*|*"No such file or directory"*)
+    echo "Nothing answers on this host's local socket. With $_drv and the host"
+    echo "\"localhost\", the driver does not use the network but the server's socket"
+    echo "here: is the database server installed and running on this host?"
+    echo "  $_svc"
+    echo "If the database is on another server, its address goes in place of"
+    echo "localhost (127.0.0.1 to reach this host's server over TCP)."
+    ;;
+  *"Connection refused"*|*"Can't connect to MySQL server on"*|*"Can't connect to server on"*|*"could not connect"*|*"timed out"*|*"No route"*)
+    echo "Nothing answers at $_host. Is the database server running there, does it"
+    echo "listen on the network (bind-address, listen_addresses) and not only on its"
+    echo "own host, and does a firewall let this host through?"
+    ;;
+  *"Unknown MySQL server host"*|*"Unknown server host"*|*"could not translate host name"*|*"Name or service not known"*)
+    echo "The host name $_host is not known here: is it spelled right, and does this"
+    echo "host resolve it (or use its address)?"
+    ;;
+  *"Access denied"*|*"password authentication failed"*|*"no pg_hba.conf entry"*)
+    echo "The server answers but refuses the user name and password: are they right,"
+    echo "and has that user been granted the database from this host (MySQL and"
+    echo "MariaDB grant to user@host; PostgreSQL's pg_hba.conf names the hosts)?"
+    ;;
+  *"Unknown database"*|*"does not exist"*)
+    echo "The server answers, but has no such database: create it and load Maia's"
+    echo "tables into it (files/maia-mysql.sql or files/maia-pgsql.sql), or correct"
+    echo "its name."
+    ;;
+  *"install_driver"*|*"Can't locate DBD"*)
+    echo "Perl's driver for this database is not installed: configtest.pl lists it."
+    ;;
+  esac
+  echo "The details are in maia.conf (\$dsn, \$username, \$password), and the same in"
+  echo "maiad.conf (@lookup_sql_dsn) and the web interface's config.php (\$maia_sql_dsn)."
+}
+
+# db_reachable: an install whose database is on another server (no
+# DB_INSTALL in installer.tmpl) checks that its details reach it, with the
+# working copy of maia.conf that process-changes.sh made from installer.tmpl,
+# before the configuration is installed. When they do not, it says why, and
+# asks for the details again, or to try again, or to go on and set the
+# database up later. An unattended install stops then, unless installer.tmpl
+# has a line DB_LATER (the database is set up after the install).
+db_reachable() {
+  grep -q '^DB_INSTALL' installer.tmpl 2>/dev/null && return 0
+  [ -f maia.conf ] || return 0
+  while :; do
+    stage "Checking the connection to the database on $(sed -n 's/^DBSERVER=//p' installer.tmpl)"
+    if _err=$(db_try maia.conf); then
+      ok "the database details reach the database"
+      return 0
+    fi
+    db_why maia.conf "$_err"
+    if [ "$UNATTENDED" = 1 ]; then
+      if grep -q '^DB_LATER' installer.tmpl; then
+        warn "installer.tmpl has a line DB_LATER: going on; configtest.pl checks the"
+        warn "database once it is set up"
+        return 0
+      fi
+      fail "unattended install: correct the details in installer.tmpl or the database"
+      fail "server, or add a line DB_LATER to installer.tmpl to set it up after the install"
+      exit 1
+    fi
+    ask "Enter the database details again (e), try again (t), go on and set the database up later (l), or stop (s)? [e]"
+    read -r _a || _a=s
+    case "$_a" in
+    t|T) ;;
+    l|L)
+      warn "going on: configtest.pl checks the database once it is set up"
+      return 0
+      ;;
+    s|S)
+      fail "stopped: nothing of Maia's configuration is installed yet"
+      exit 1
+      ;;
+    *) db_details_again ;;
+    esac
+  done
+}
+
+# db_details_again: the database server, name, user and password asked for
+# again (Enter keeps each as it is), written to installer.tmpl, and the
+# working copies of the configuration made again from it (process-changes.sh)
+db_details_again() {
+  for _k in DBSERVER DBNAME DBUSER; do
+    _v=$(sed -n "s/^$_k=//p" installer.tmpl)
+    case "$_k" in
+    DBSERVER) _q="the database server (name or address)" ;;
+    DBNAME) _q="the database's name" ;;
+    DBUSER) _q="the database user" ;;
+    esac
+    ask "Enter $_q [$_v]:"
+    read -r _new || _new=
+    [ -n "$_new" ] && _v=$_new
+    grep -v "^$_k=" installer.tmpl >installer.tmpl.new
+    echo "$_k=$_v" >>installer.tmpl.new
+    cat installer.tmpl.new >installer.tmpl
+  done
+  stty -echo 2>/dev/null
+  ask "Enter the database user's password [as it was]:"
+  read -r _new || _new=
+  stty echo 2>/dev/null
+  echo
+  if [ -n "$_new" ]; then
+    grep -v '^MAIAPASS=' installer.tmpl >installer.tmpl.new
+    echo "MAIAPASS=$_new" >>installer.tmpl.new
+    cat installer.tmpl.new >installer.tmpl
+  fi
+  rm -f installer.tmpl.new
+  process-changes.sh >/dev/null 2>&1 || warn "process-changes.sh could not make the configuration again"
+}
+
 # upgrade_if_installed: when Maia is installed on this host already, it is
 # upgraded instead of installed over (upgrade/maia-upgrade.sh, see
 # docs/upgrade.txt), and the installer ends there. The upgrade installs what

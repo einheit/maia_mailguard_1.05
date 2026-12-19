@@ -289,6 +289,14 @@ database. Leave it out when the database is on another server. RELAY
 names a relay host for outgoing mail; leave it out when none is needed.
 ROOTPASS, if MariaDB's root account has a password, gives it.
 
+Without DB_INSTALL, the installer checks, once Perl's database drivers are
+installed, that the details reach the database on the other server, before
+it installs the configuration. When they do not, it says why (nothing
+answers there, the host name is unknown, the password is refused, no such
+database), and asks for the details again; unattended, it stops, unless
+installer.tmpl has a line DB_LATER, for a database that is set up after
+the install (configtest.pl checks it then).
+
   MAIA_INSTALL_UNATTENDED=1 sh installers/netbsd.sh </dev/null
 
 A step that needs attention stops the install, where it would wait for
