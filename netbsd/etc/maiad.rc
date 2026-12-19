@@ -44,7 +44,13 @@ maiad_start() {
 	# what maiad unpacks is scanned there by clamd, in the clamav group
 	install -d -o _maia -g clamav -m 2775 /var/lib/maia/tmp
 	echo "Starting maiad."
-	PATH=/usr/pkg/sbin:/usr/pkg/bin:$PATH ${command} ${maiad_flags}
+	# NetBSD 11's ctype(3) functions crash a program that passes them a
+	# negative char other than EOF, which is undefined behaviour.
+	# Convert::UUlib, which maiad scans every text part with, does so with
+	# each byte over 0x7f, so UTF-8 text crashes maiad's child on signal 11.
+	# LIBC_ALLOWCTYPEABUSE turns the crash off: those calls give meaningless
+	# answers, as before NetBSD 11 (NetBSD 10 ignores it).
+	LIBC_ALLOWCTYPEABUSE=1 PATH=/usr/pkg/sbin:/usr/pkg/bin:$PATH ${command} ${maiad_flags}
 }
 
 maiad_stop() {
