@@ -102,6 +102,8 @@ process-changes.sh || exit 1
 
 . ./netbsd/scripts/scanner-packages.sh
 install_scanner_packages
+# a database on another server: do its details reach it? (installer-lib.sh)
+db_reachable
 
 stage "Setting up ClamAV"
 # clamd's socket is in its own folder, /var/clamav, readable by the clamav

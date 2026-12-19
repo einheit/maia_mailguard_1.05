@@ -83,6 +83,8 @@ process-changes.sh
 
 #
 install_scanner_packages
+# a database on another server: do its details reach it? (installer-lib.sh)
+db_reachable
 
 
 stage "Installing ClamAV"

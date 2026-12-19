@@ -69,6 +69,8 @@ process-changes.sh || exit 1
 
 . ./openbsd/scripts/scanner-packages.sh
 install_scanner_packages
+# a database on another server: do its details reach it? (installer-lib.sh)
+db_reachable
 
 # conf_set FILE KEY VALUE: KEY set to VALUE in a clamd-style configuration
 # file: the lines that set it already go, and the setting is added.

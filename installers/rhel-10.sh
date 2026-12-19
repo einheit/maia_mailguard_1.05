@@ -89,6 +89,8 @@ firewall-cmd --permanent --add-service http
 firewall-cmd --reload
 
 install_scanner_packages
+# a database on another server: do its details reach it? (installer-lib.sh)
+db_reachable
 stage "Installing ClamAV"
 yum install -y clamav 
 yum install -y clamav-update 
