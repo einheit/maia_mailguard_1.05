@@ -195,6 +195,8 @@ pkg_info -e 'postfix-*' >/dev/null 2>&1 || { fail "Postfix could not be installe
 /usr/local/sbin/postfix-enable >/dev/null
 rcctl stop smtpd >/dev/null 2>&1
 rcctl disable smtpd
+# main.cf as it was, before the changes below, as master.cf's is
+cp -p /etc/postfix/main.cf "/etc/postfix/main.cf-save-$$"
 postconf -e inet_interfaces=all
 postconf -e "myhostname=$fqdn"
 postconf -e "mydomain=$domain"

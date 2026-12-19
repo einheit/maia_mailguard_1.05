@@ -115,21 +115,22 @@ what pkg_add said. The rest:
   mcrypt_compat, fetched from GitHub, go in PEAR's folder and take its
   place. The web interface needs it only to show mail that maiad stored
   encrypted.
+- Razor (Razor2::Client::Agent 2.88), for SpamAssassin's Razor checks:
+  pkgsrc has no package of it, so it is built from CPAN with cpanm, as
+  Perl's MySQL driver is (below). It needs the comp set's compiler too.
+- The X libraries, NetBSD's xbase set, on a host without them: pkgsrc's
+  gd library, which PHP's gd extension needs for the charts on the
+  statistics pages, is built against freetype and fontconfig in
+  /usr/X11R7. The installer fetches the set for this release and machine
+  from cdn.netbsd.org, checks it against the release's SHA512 list, and
+  unpacks it into /. It holds X libraries and programs, not an X server.
+  The upgrade does the same where PHP can not load gd.
 
 Not installed:
 
-- Razor (Razor2::Client::Agent) is not packaged for NetBSD. configtest.pl
-  lists it as missing; SpamAssassin needs it only for its Razor checks,
-  and does the rest without it.
 - rar: pkgsrc's is RARLAB's Linux program, which would bring Linux
   emulation with it. maiad unpacks RAR archives with unrar, which is
   installed, and with 7-Zip.
-- PHP's gd extension, php83-gd, when pkgsrc's binary packages lack the gd
-  library build it needs, as they did in December 2026: the installer says
-  it could not install it, and admin/configtest.php warns. gd only draws
-  the charts on the statistics pages; the rest of the web interface works
-  without it. Once pkgsrc has it, "pkgin install php83-gd" and
-  "/etc/rc.d/php_fpm83 restart" add it.
 
 
 Perl's MySQL driver
