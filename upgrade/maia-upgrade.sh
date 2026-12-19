@@ -1011,6 +1011,16 @@ layout_check() {
         fi
         ;;
     *)
+        # it could not connect: why, as far as the error says, and where
+        # the details are (db_why, in installer-lib.sh)
+        if grep -q -e 'DBI connect' -e "Can't connect to the Maia database" "$tmp/layout"; then
+            _dberr=$(sed -n 's/^.*DBI connect([^)]*) failed: \(.*\) at .* line [0-9]*\.*$/\1/p' "$tmp/layout" | head -n 1)
+            [ -n "$_dberr" ] || _dberr=$(db_try "$db_conf")
+            echo
+            db_why "$db_conf" "$_dberr"
+            echo "The upgrade checks the database's layout before it changes anything, so it"
+            echo "needs the database: run it again once maiadbtool.pl can reach it."
+        fi
         if ! grep -q -i 'layout' "$tmp/layout" || grep -q 'FATAL ERROR' "$tmp/layout"; then
             fail "maiadbtool.pl could not check the database (above): $nothing."
         else
