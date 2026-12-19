@@ -963,7 +963,7 @@ layout_check() {
     fi
     # a module it needs is missing (configtest.pl does not check them all),
     # and the installer's package lines install it: checked after them
-    if [ "$layout" = 1 ] && [ "$1" = first ] && grep -q "Can't locate" "$tmp/layout" \
+    if [ "$layout" = 1 ] && [ "${1:-}" = first ] && grep -q "Can't locate" "$tmp/layout" \
             && { [ "$pk_scan" = 1 ] || [ "$from_package" = 1 ]; }; then
         warn "maiadbtool.pl needs a Perl module that is missing. The upgrade installs the"
         warn "missing packages first (under \"What the upgrade does\", below), then checks the"
