@@ -18,7 +18,72 @@
 
 php_version=8.3
 
+# x11_libraries: the X libraries of the release's xbase set, which
+# pkgsrc's gd library is built against (/usr/X11R7/lib/libfreetype.so,
+# libfontconfig.so). PHP's gd extension, which the statistics charts need,
+# can not load without them, and a server installed without the X sets has
+# none. The set is fetched from the NetBSD CDN for this release and machine
+# (fetch_url, in installer-lib.sh), checked against the release's SHA512
+# list, and unpacked into /. It holds the X libraries and programs, not an
+# X server, and changes nothing else.
+x11_libraries() {
+  if [ -e /usr/X11R7/lib/libfreetype.so ] && [ -e /usr/X11R7/lib/libfontconfig.so ]; then
+    return 0
+  fi
+  stage "Installing the X libraries (the xbase set), which PHP's gd needs"
+  _rel=$(uname -r)
+  _mach=$(uname -m)
+  case "$_rel" in
+  *[!0-9.]*|'')
+    warn "NetBSD $_rel is not a release: its xbase set is not fetched; install it with"
+    warn "sysinst for PHP's gd extension (the statistics charts)"
+    return 1
+    ;;
+  esac
+  _url=https://cdn.netbsd.org/pub/NetBSD/NetBSD-$_rel/$_mach/binary/sets
+  _dir=$(mktemp -d /tmp/xbase.XXXXXX) || return 1
+  if ! fetch_url "$_url/SHA512" "$_dir/SHA512"; then
+    warn "$_url/SHA512 could not be fetched: the xbase set is not installed, and"
+    warn "PHP's gd extension (the statistics charts) does not load"
+    rm -rf "$_dir"
+    return 1
+  fi
+  # xbase.tar.xz since NetBSD 10, xbase.tgz before
+  _set=
+  for _f in xbase.tar.xz xbase.tgz; do
+    if grep -q "($_f)" "$_dir/SHA512" && fetch_url "$_url/$_f" "$_dir/$_f"; then
+      _set=$_f
+      break
+    fi
+  done
+  if [ -z "$_set" ]; then
+    warn "the xbase set could not be fetched from $_url: PHP's gd"
+    warn "extension (the statistics charts) does not load"
+    rm -rf "$_dir"
+    return 1
+  fi
+  _sum=$(cd "$_dir" && cksum -a sha512 "$_set")
+  if [ -z "$_sum" ] || ! grep -q -x -F "$_sum" "$_dir/SHA512"; then
+    fail "$_set does not match the release's SHA512 list: it is not installed"
+    rm -rf "$_dir"
+    return 1
+  fi
+  case "$_set" in
+  *.xz) xz -dc "$_dir/$_set" | tar -xpf - -C / ;;
+  *) tar -xzpf "$_dir/$_set" -C / ;;
+  esac
+  _status=$?
+  rm -rf "$_dir"
+  if [ "$_status" = 0 ] && [ -e /usr/X11R7/lib/libfreetype.so ]; then
+    ok "the xbase set of NetBSD $_rel is installed: the X libraries are in /usr/X11R7"
+  else
+    fail "the xbase set could not be unpacked"
+    return 1
+  fi
+}
+
 install_web_packages() {
+  x11_libraries
   stage "Installing Apache, PHP $php_version, PHP-FPM and its extensions"
   pkgin_all apache php83 php83-fpm php83-bcmath php83-gd php83-iconv \
     php83-imap php83-mbstring php83-mysqli php83-pdo php83-pdo_mysql \
