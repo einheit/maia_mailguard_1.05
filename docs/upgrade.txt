@@ -49,6 +49,13 @@ What it does
    and the Maia scripts on the other hosts first, and upgrade them too. If
    the layout is not upgraded, nothing else is.
 
+   When maiadbtool.pl can not reach the database, the upgrade says why, as
+   far as the error tells (nothing answers on this host's socket or at the
+   server's address, the host name is unknown, the password is refused, no
+   such database), and where the details are: maia.conf, maiad.conf and
+   the web interface's config.php. It changes nothing then: it needs the
+   database, so run it again once maiadbtool.pl can reach it.
+
 4. It says what it will do, and asks before doing it.
 
 5. It installs what is missing, and copies everything it replaces to a new
